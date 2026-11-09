@@ -39,11 +39,16 @@ def execute_tool_calls(text: str = "", native_tool_calls: list = None) -> dict:
         try:
             args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
         except json.JSONDecodeError:
-            args = {}
-        api_calls.append({"tool": name, "arguments": args, "call_id": call_id})
+            args = None
+        api_calls.append({
+            "tool": name,
+            "arguments": args,
+            "call_id": call_id,
+            "invalid_arguments": args is None,
+        })
 
-    for call in tag_calls:
-        _run_call(call)
+    for index, call in enumerate(tag_calls):
+        results[f"tag-{index}"] = _run_call(call)
     for call in api_calls:
         result_str = _run_call(call)
         if call.get("call_id"):
@@ -62,9 +67,12 @@ def _run_call(call: dict) -> str:
         log.warning("Unknown tool: '%s'", tool_name)
         return f"Unknown tool: {tool_name}"
 
+    if call.get("invalid_arguments"):
+        return f"Invalid JSON arguments for {tool_name}."
+
     arguments = call.get("arguments") or {}
     if not isinstance(arguments, dict):
-        arguments = {}
+        return f"Invalid arguments for {tool_name}: expected a JSON object."
 
     normalized_args = {
         name: arguments.get(name)
@@ -74,12 +82,9 @@ def _run_call(call: dict) -> str:
 
     try:
         result = tool.func(**normalized_args)
-    except TypeError:
-        try:
-            result = tool.func()
-        except TypeError:
-            log.error("Failed to call '%s' with args %s", tool_name, normalized_args)
-            return f"Failed to call {tool_name}."
+    except Exception as e:
+        log.exception("Tool '%s' failed with args %s", tool_name, normalized_args)
+        return f"Tool {tool_name} failed: {e}"
 
     if result is None:
         return "Done."

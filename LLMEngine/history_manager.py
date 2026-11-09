@@ -40,10 +40,15 @@ def get_full_history() -> list[dict]:
 
 def get_trimmed_history() -> list[dict]:
     """
-    Keep system message + last MAX_HISTORY_TURNS of user/assistant pairs.
+    Keep the system message and the last MAX_HISTORY_TURNS user turns.
+    A turn includes assistant tool-call and tool-result messages, so
+    trimming cannot leave an unmatched tool response at the front.
     Never mutates the original list.
     """
     system = [m for m in messages if m["role"] == "system"]
     conversation = [m for m in messages if m["role"] != "system"]
-    trimmed = conversation[-(MAX_HISTORY_TURNS * 2):]
+    user_positions = [i for i, message in enumerate(conversation) if message["role"] == "user"]
+    if len(user_positions) > MAX_HISTORY_TURNS:
+        conversation = conversation[user_positions[-MAX_HISTORY_TURNS]:]
+    trimmed = conversation
     return system + trimmed

@@ -30,6 +30,7 @@ server's single processing slot (--parallel 1).
 import queue
 import threading
 import contextvars
+import time
 
 import MemoryManagement.episodic_memory.summarizer as summarizer
 import Database.active_sessions_db_client as active_sessions_db_client
@@ -40,6 +41,8 @@ log = get_logger(__name__)
 _chunk_queue: "queue.Queue[tuple[str, list[tuple[str, str]]]]" = queue.Queue()
 _worker_lock = threading.Lock()
 _worker_started = False
+_pending = threading.Condition()
+_pending_count = 0
 
 
 def queue_chunk(session_id: str, turns: list[tuple[str, str]]) -> None:
@@ -50,10 +53,14 @@ def queue_chunk(session_id: str, turns: list[tuple[str, str]]) -> None:
     `session_id`. Non-blocking — just enqueues."""
     if not session_id or not turns:
         return
+    global _pending_count
+    with _pending:
+        _pending_count += 1
     _chunk_queue.put((session_id, turns))
 
 
 def _chunk_worker() -> None:
+    global _pending_count
     while True:
         session_id, turns = _chunk_queue.get()
         try:
@@ -73,6 +80,23 @@ def _chunk_worker() -> None:
             )
         finally:
             _chunk_queue.task_done()
+            with _pending:
+                _pending_count -= 1
+                if _pending_count == 0:
+                    _pending.notify_all()
+
+
+def flush_and_wait(timeout: float = 120.0) -> bool:
+    """Wait until all queued chunk summaries have been persisted."""
+    deadline = time.monotonic() + timeout
+    with _pending:
+        while _pending_count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                log.warning("Chunk summary worker did not drain within %.1fs.", timeout)
+                return False
+            _pending.wait(remaining)
+    return True
 
 
 def start() -> None:

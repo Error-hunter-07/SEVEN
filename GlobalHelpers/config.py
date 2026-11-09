@@ -62,9 +62,6 @@ _REQUIRED = [
     "LLM_MODEL_PATH",
     "LLM_CLI_PATH",
     "MMPROJ_PATH",
-    "BACKGROUND_LLM_MODEL_PATH",
-    "BACKGROUND_LLM_CLI_PATH",
-    "BACKGROUND_LLM_MODEL"
 ]
 
 # Optional vars with sensible defaults
@@ -99,7 +96,7 @@ def _load_settings() -> Settings:
         mmproj_path=os.getenv("MMPROJ_PATH"),
         background_llm_model_path=os.getenv("BACKGROUND_LLM_MODEL_PATH", ""),
         background_llm_cli_path=os.getenv("BACKGROUND_LLM_CLI_PATH", ""),
-        background_llm_model=os.getenv("BACKGROUND_LLM_MODEL")
+        background_llm_model=os.getenv("BACKGROUND_LLM_MODEL") or os.getenv("LLM_MODEL"),
     )
 
 

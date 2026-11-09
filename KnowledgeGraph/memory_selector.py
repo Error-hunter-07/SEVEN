@@ -50,7 +50,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from Database.kg_sleep_queue_client import get_pending_sessions, count_pending
+from Database.kg_sleep_queue_client import get_pending_sessions, count_pending, count_total
 from KnowledgeGraph.constants import BATCH_SIZE
 from GlobalHelpers.logger import get_logger
 
@@ -295,5 +295,4 @@ def get_queue_status() -> tuple[int, int]:
     total requires a separate query — see kg_sleep_queue_client for
     the full count_pending() implementation).
     """
-    pending = count_pending()
-    return (pending, pending)   # total not exposed by count_pending — pending is enough
+    return (count_total(), count_pending())

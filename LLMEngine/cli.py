@@ -18,7 +18,7 @@ COMMANDS:
   /sleep status  — show how many sessions are pending in the queue.
 """
 
-from LLMEngine.llm_client import ask_llm, process_manager
+from LLMEngine.llm_client import ask_llm, process_manager, flush_pending_chunk
 import LLMEngine.extraction_worker as extraction_worker
 import Runtime.background_process as background_process
 from SessionManager.session_lifecycle import on_session_end
@@ -113,6 +113,7 @@ def run() -> None:
             # ── /stop ─────────────────────────────────────────────────
             if stripped.lower() == "/stop":
                 extraction_worker.flush_and_wait(timeout=120)
+                flush_pending_chunk(timeout=120)
                 on_session_end(process_manager.session_id)
                 process_manager.stop_from_cli()
                 background_process.stop_if_running()
@@ -146,6 +147,10 @@ def run() -> None:
             extraction_worker.flush_and_wait(timeout=120)
         except Exception:
             log.exception("Failed to flush extraction worker during shutdown (non-fatal).")
+        try:
+            flush_pending_chunk(timeout=120)
+        except Exception:
+            log.exception("Failed to flush chunk summary worker during shutdown (non-fatal).")
         try:
             on_session_end(process_manager.session_id)
         except Exception:

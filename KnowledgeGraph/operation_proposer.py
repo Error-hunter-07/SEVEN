@@ -242,6 +242,7 @@ def propose_operations(
       list[ProposedOperation]  — LLM call succeeded. May be empty.
       None                     — LLM call failed. Session stays pending.
     """
+    global retries
     valid = [r for r in resolved if r.node_id]
     if not valid:
         return []
@@ -317,6 +318,7 @@ def propose_operations(
         log.warning(
             "propose_operations: LLM call timed out, retry count = %s", retries,
         )
+        return None
     except Exception as e:
         log.error(
             "propose_operations: LLM call failed: %s", e, exc_info=True,

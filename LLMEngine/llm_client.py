@@ -20,6 +20,7 @@ or by a future non-CLI frontend) without triggering an input() loop.
 
 import os
 import sys
+import uuid
 
 from ToolCalling.register import registry
 
@@ -133,7 +134,7 @@ def request_completion(request_messages: list[dict], use_tools: bool = True) -> 
                 "function": {
                     "name":        tool.name,
                     "description": tool.description,
-                    "parameters":  tool_schema.build_tool_schema(tool.parameters),
+                    "parameters":  tool_schema.build_tool_schema(tool.parameters, tool.func),
                 }
             }
             for tool in registry.list_tools()
@@ -147,6 +148,9 @@ def request_completion(request_messages: list[dict], use_tools: bool = True) -> 
     finish_reason = choice.get("finish_reason", "")
 
     native_calls = message.get("tool_calls") or []
+    for tool_call in native_calls:
+        if isinstance(tool_call, dict) and not tool_call.get("id"):
+            tool_call["id"] = f"call_{uuid.uuid4().hex}"
 
     # Detect truncated tool-call arguments: confirmed via llama-server
     # logs to occur at exactly max_tokens decoded, mid tool-call JSON
@@ -187,11 +191,12 @@ def ask_llm(query: str) -> str | None:
     # reprocessing each turn rather than the whole prompt.
     dynamic_context = prompt_builder.build_dynamic_context(query)
     user_turn_content = f"{dynamic_context}\n\n{query}" if dynamic_context.strip() else query
-    history_manager.append_user_message(user_turn_content)
+    user_message = {"role": "user", "content": user_turn_content}
 
     try:
-        trimmed = history_manager.get_trimmed_history()
-        result  = request_completion(trimmed)
+        # Keep history unchanged until the first completion succeeds.
+        request_messages = history_manager.get_trimmed_history() + [user_message]
+        result = request_completion(request_messages)
 
         text          = result["text"]
         native_calls  = result["native_calls"]
@@ -208,60 +213,68 @@ def ask_llm(query: str) -> str | None:
             text=text,
             native_tool_calls=native_calls,
         )
-
-        history_message = {
-            "role":    "assistant",
-            "content": text or None,
-        }
-        if native_calls:
-            history_message["tool_calls"] = native_calls
-
-        # FIX: use strip_tool_call_tags(), not the old ANSI-formatting
-        # parse_response(). This value gets stored into conversation
-        # history, the chunk-summary accumulator, and the crash backup —
-        # it must stay plain text. ANSI formatting is applied once, only
-        # at the very end of this function, right before returning for
-        # printing (see format_for_display() call below).
         parsed_response = strip_tool_call_tags(text) if text else ""
+        tag_results = [
+            value for key, value in tool_results.items() if key.startswith("tag-")
+        ]
+        final_response = parsed_response.strip()
 
-        # If there's no text (pure tool-call reply), ask for a follow-up text reply
-        if not parsed_response.strip():
-            follow_messages = history_manager.get_trimmed_history() + [
-                history_message,
-                *[
-                    {
-                        "role":         "tool",
-                        "tool_call_id": tc.get("id", ""),
-                        "content":      tool_results.get(tc.get("id", ""), "Done."),
-                    }
-                    for tc in native_calls
-                ],
-                {"role": "user", "content": "Now give your text reply."},
+        if native_calls:
+            # Preserve the native protocol in history: assistant tool calls,
+            # matching tool results, then a final assistant response.
+            history_manager.append_message(user_message)
+            history_manager.append_message({
+                "role": "assistant", "content": text or None,
+                "tool_calls": native_calls,
+            })
+            for tool_call in native_calls:
+                history_manager.append_message({
+                    "role": "tool",
+                    "tool_call_id": tool_call.get("id", ""),
+                    "content": tool_results.get(tool_call.get("id", ""), "No result returned."),
+                })
+
+            follow_messages = history_manager.get_trimmed_history() + [{
+                "role": "user",
+                "content": "Use the tool results above to answer the user's request.",
+            }]
+            try:
+                follow_result = request_completion(follow_messages, use_tools=False)
+                final_response = strip_tool_call_tags(follow_result["text"] or "").strip()
+            except Exception:
+                log.exception("Tool-result follow-up completion failed.")
+                final_response = ""
+            if not final_response:
+                final_response = parsed_response or "I completed the tool call, but couldn't generate a final response."
+            history_manager.append_message({"role": "assistant", "content": final_response})
+
+        elif tag_results:
+            # Tag calls have no native call IDs. Supply results as user
+            # context for a text-only follow-up, without fabricating tool
+            # role messages in persisted history.
+            result_block = "\n".join(f"- {value}" for value in tag_results)
+            follow_messages = request_messages + [
+                {"role": "assistant", "content": text},
+                {"role": "user", "content": f"Tool results:\n{result_block}\n\nAnswer the user's request using these results."},
             ]
             try:
-                # use_tools=False: this is a text-only follow-up, forcing
-                # tool-call grammar here served no purpose and was the
-                # second half of a truncation -> 500 error chain seen in
-                # production logs.
                 follow_result = request_completion(follow_messages, use_tools=False)
-                parsed_response = strip_tool_call_tags(follow_result["text"])
-            except requests.exceptions.HTTPError as e:
-                log.error("Follow-up completion failed: %s", e, exc_info=True)
-                parsed_response = strip_tool_call_tags(text) if text else "I ran into an issue finishing that response — could you try rephrasing or asking again?"
+                final_response = strip_tool_call_tags(follow_result["text"] or "").strip()
+            except Exception:
+                log.exception("Tag-tool-result follow-up completion failed.")
+                final_response = ""
+            if not final_response:
+                final_response = parsed_response or "I completed the tool call, but couldn't generate a final response."
+            history_manager.append_message(user_message)
+            history_manager.append_message({"role": "assistant", "content": final_response})
 
-        if not parsed_response.strip():
-            parsed_response = "Done."
+        else:
+            if not final_response:
+                final_response = "I didn't get a response. Please try again."
+            history_manager.append_message(user_message)
+            history_manager.append_message({"role": "assistant", "content": final_response})
 
-        # FIX: history_message["content"] was set from `text` BEFORE the
-        # pure-tool-call follow-up ran, so for any turn where the model
-        # replied with tool_calls and no inline text, the real answer
-        # (captured later in `parsed_response`) was silently dropped from
-        # both conversation history and downstream memory. Backfill it
-        # here, right before this message is persisted, so `content`
-        # always reflects what the user actually saw.
-        history_message["content"] = parsed_response or None
-
-        history_manager.append_message(history_message)
+        parsed_response = final_response
 
         # Build a summary of any native tool calls so memory extraction
         # still has assistant context even when text == "".
@@ -270,7 +283,6 @@ def ask_llm(query: str) -> str | None:
             tool_summary = " ".join(
                 f"[Called {tc['function']['name']}]" for tc in native_calls
             )
-        full_assistant_activity = f"{text} {tool_summary}".strip()
         full_assistant_activity = f"{parsed_response} {tool_summary}".strip()
 
         extraction_worker.queue_turn(query, full_assistant_activity)
@@ -325,9 +337,23 @@ def ask_llm(query: str) -> str | None:
 
     except requests.exceptions.ConnectionError:
         log.error("Could not connect to local LLM server at :8081.")
+        return "I couldn't connect to the local model. Please try again."
     except requests.exceptions.Timeout:
         log.error("Model timed out.")
+        return "The local model timed out. Please try again."
     except requests.exceptions.RequestException as e:
         log.error("Request failed: %s", e, exc_info=True)
+        return "The local model request failed. Please try again."
     except Exception:
         log.exception("Unexpected error during ask_llm")
+        return "Something went wrong while generating a response. Please try again."
+
+
+def flush_pending_chunk(timeout: float = 120.0) -> bool:
+    """Summarize remaining partial turns and wait for chunk persistence."""
+    if _current_chunk_turns:
+        chunk_summary_worker.queue_chunk(
+            process_manager.session_id, list(_current_chunk_turns)
+        )
+        _current_chunk_turns.clear()
+    return chunk_summary_worker.flush_and_wait(timeout=timeout)
