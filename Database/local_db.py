@@ -613,6 +613,24 @@ def _ensure_kg_sleep_queue_schema(conn: sqlite3.Connection) -> None:
     )
 
 
+def _ensure_durable_jobs_schema(conn: sqlite3.Connection) -> None:
+    # Jobs and chunk receipts survive worker restarts. Receipts are removed
+    # after acknowledgement, when replay no longer needs the saved summary.
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS durable_jobs (
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+            available REAL NOT NULL, owner TEXT, lease_until REAL,
+            error TEXT, created REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS durable_jobs_ready
+            ON durable_jobs(kind, state, available);
+        CREATE TABLE IF NOT EXISTS chunk_receipts (
+            id TEXT PRIMARY KEY, summary TEXT NOT NULL
+        );
+    """)
+
+
 def _ensure_schema() -> None:
     global _schema_ready
     if _schema_ready:
@@ -632,6 +650,7 @@ def _ensure_schema() -> None:
                 ("kg_memory_nodes",  _ensure_kg_memory_nodes_schema),
                 ("kg_graph_logs",    _ensure_kg_graph_logs_schema),
                 ("kg_sleep_queue",   _ensure_kg_sleep_queue_schema),
+                ("durable_jobs",     _ensure_durable_jobs_schema),
             ):
                 try:
                     fn(conn)

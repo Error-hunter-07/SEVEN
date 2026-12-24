@@ -410,7 +410,7 @@ def queue_reflection_job(session_id, chunk_summaries, goal=None, last_error=None
                          turn_count=0, trigger="chunk", job_id=None):
     if not session_id:
         return
-    from Database import durable_jobs
+    from LLMEngine import durable_jobs_worker as durable_jobs
     # Persist before returning so a stopped process can resume this reflection.
     durable_jobs.enqueue("reflection", dict(session_id=session_id,
         chunk_summaries=list(chunk_summaries), goal=goal, last_error=last_error,
@@ -418,10 +418,10 @@ def queue_reflection_job(session_id, chunk_summaries, goal=None, last_error=None
 
 
 def flush_and_wait(timeout=60.0):
-    from Database import durable_jobs
+    from LLMEngine import durable_jobs_worker as durable_jobs
     return durable_jobs.flush("reflection", timeout)
 
 
 def start():
-    from Database import durable_jobs
+    from LLMEngine import durable_jobs_worker as durable_jobs
     durable_jobs.start("reflection", _process_durable)

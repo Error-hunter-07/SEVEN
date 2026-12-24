@@ -33,16 +33,17 @@ def test_invalid_native_does_not_block_valid_tag(monkeypatch):
 
 
 def test_durable_lease_reclaims_abandoned_job():
-    from Database import durable_jobs as jobs
+    from LLMEngine import durable_jobs_worker as jobs
+    from Database import durable_jobs_db_client as client, local_db
 
     # An expired lease simulates a worker that died before acknowledging.
     kind = "test-" + uuid.uuid4().hex
     job_id = jobs.enqueue(kind, {"value": 42})
-    assert jobs._claim(kind, "dead")[0] == job_id
-    conn = jobs._connection()
+    assert client.claim_job(kind, "dead", 120)[0] == job_id
+    conn = local_db.get_connection()
     with conn:
         conn.execute("UPDATE durable_jobs SET lease_until=? WHERE id=?", (time.time()-1, job_id))
-    assert jobs._claim(kind, "new") == (job_id, {"value": 42})
+    assert client.claim_job(kind, "new", 120) == (job_id, {"value": 42})
     with conn:
         conn.execute("DELETE FROM durable_jobs WHERE id=?", (job_id,))
 
@@ -60,7 +61,8 @@ def test_reflection_replay_uses_one_row():
 
 
 def test_failed_job_is_retained_and_retried():
-    from Database import durable_jobs as jobs
+    from LLMEngine import durable_jobs_worker as jobs
+    from Database import local_db
 
     kind = "test-" + uuid.uuid4().hex
     attempts = []
@@ -75,7 +77,7 @@ def test_failed_job_is_retained_and_retried():
     deadline = time.monotonic() + 3
     while not attempts and time.monotonic() < deadline:
         time.sleep(0.02)
-    conn = jobs._connection()
+    conn = local_db.get_connection()
     # Advance the retry time in the test database without sleeping for backoff.
     while time.monotonic() < deadline:
         row = conn.execute("SELECT state,error FROM durable_jobs WHERE id=?", (job_id,)).fetchone()

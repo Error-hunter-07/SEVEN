@@ -48,14 +48,12 @@ reflection on one turn is harmless; a missing semantic fact might matter.
 """
 
 import MemoryManagement.memory_retriever as memory_retriever
-import GlobalHelpers.token_counter as token_counter
 import LLMEngine.episodic_trigger as episodic_trigger
 import Database.working_memory_db_client as working_memory_db_client
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
 
-LOCAL_CTX_LIMIT = 12000
 
 # Maximum number of reflection directives injected per turn.
 # Keep this low — each directive costs tokens and the block is rebuilt
@@ -177,101 +175,15 @@ def _build_directive_block() -> str:
 
 
 def build_dynamic_context(user_query: str) -> str:
-    """
-    Returns ONLY the per-turn dynamic context (retrieved semantic memory +
-    any triggered episodic recall + active reflection directives) — NOT
-    the static SYSTEM_PROMPT.
-
-    CHANGED: previously named build_prompt() and returned
-    f"{SYSTEM_PROMPT}\\n\\n{retrieved_context}", with the caller putting
-    that whole combined string into the system message on every turn.
-    That meant the system message (message index 0 -- the very start of
-    the prompt) changed on almost every request, since retrieved_context
-    varies per query. llama-server is started with --cache-prompt
-    --cache-reuse (see Runtime/process_manager.py), which reuses the KV
-    cache for unchanged prompt content -- but a prompt whose FIRST message
-    changes every turn gets little benefit from that, since the most
-    expensive part of the prompt (SYSTEM_PROMPT + retrieved context) was
-    never a cache hit.
-
-    Now the caller (LLMEngine.llm_client.ask_llm) keeps the system
-    message fixed to the literal SYSTEM_PROMPT constant for the whole
-    session, and glues this function's return value onto the CURRENT
-    user turn's content instead (context immediately followed by the
-    actual query, in the last message of the array). Only that small,
-    always-new tail needs reprocessing each turn; the system message and
-    the earlier, unchanged conversation history stay cache-eligible.
-
-    The token-budget math below is unchanged from before -- it still
-    accounts for SYSTEM_PROMPT's size even though this function no
-    longer returns it, since SYSTEM_PROMPT still occupies real context
-    window space in the actual request regardless of which message it
-    lives in.
-
-    CONTEXT ASSEMBLY ORDER:
-      1. retrieved_context  (semantic memory retrieval + episodic trigger)
-      2. directive_block    (reflection directives from working_memory)
-
-    Directives sit closer to the query than background facts because
-    behavioural nudges are more immediately relevant than recalled facts.
-
-    FALLBACK ORDER when LOCAL_CTX_LIMIT is exceeded:
-      1. Drop episodic context (largest, least deterministic)
-      2. Drop reflection directives (regenerated on the next turn anyway)
-      3. Replace semantic retrieval with query="" fallback
-      4. Drop all context
-    """
+    """Collect memory for this turn. The request budgeter decides how much fits."""
     retrieved_context = memory_retriever.get_retrieved_context(query=user_query)
-
-    # Deterministic episodic recall trigger — see module docstring.
-    # Returns None on almost every turn (only fires on recall-shaped
-    # phrasing), so this is a no-op most of the time.
     try:
         episodic_context = episodic_trigger.maybe_get_episodic_context(user_query)
     except Exception:
-        log.exception("Episodic trigger raised unexpectedly (non-fatal, continuing without it).")
+        log.exception("Episodic trigger failed (non-fatal).")
         episodic_context = None
 
-    if episodic_context:
-        retrieved_context = "\n\n".join(filter(None, [retrieved_context, episodic_context]))
-
-    # Live read of active reflection directives — cheap SQLite scan,
-    # runs every turn so a new directive written mid-session by
-    # reflection_worker appears on the very next turn automatically.
+    # CHANGED: Keep retrieval independent of the budget. The request budgeter
+    # can reclaim memory space when the agent starts using tools.
     directive_block = _build_directive_block()
-
-    full_context = "\n\n".join(filter(None, [retrieved_context, directive_block]))
-
-    total = token_counter.count_tokens(
-        SYSTEM_PROMPT + full_context + user_query
-    )
-
-    if total > LOCAL_CTX_LIMIT:
-        # Step 1: drop episodic context — it's the largest variable chunk
-        # and the least immediately essential (the model can still call
-        # search_episodic_memory itself if it needs it).
-        retrieved_context_no_episodic = memory_retriever.get_retrieved_context(query=user_query)
-        full_context = "\n\n".join(filter(None, [retrieved_context_no_episodic, directive_block]))
-        total = token_counter.count_tokens(SYSTEM_PROMPT + full_context + user_query)
-        log.warning("Over limit — dropped episodic context (%d tokens).", total)
-
-    if total > LOCAL_CTX_LIMIT:
-        # Step 2: drop reflection directives — they'll be back on the
-        # next turn, so losing one turn's worth is harmless.
-        retrieved_context_no_episodic = memory_retriever.get_retrieved_context(query=user_query)
-        full_context = retrieved_context_no_episodic
-        total = token_counter.count_tokens(SYSTEM_PROMPT + full_context + user_query)
-        log.warning("Over limit — dropped reflection directives (%d tokens).", total)
-
-    if total > LOCAL_CTX_LIMIT:
-        # Step 3: fall back to cheap semantic retrieval (no query match).
-        full_context = memory_retriever.get_retrieved_context(query="")
-        total = token_counter.count_tokens(SYSTEM_PROMPT + full_context + user_query)
-        log.warning("Over limit — fell back to empty-query semantic retrieval (%d tokens).", total)
-
-    if total > LOCAL_CTX_LIMIT:
-        # Step 4: drop everything.
-        full_context = ""
-        log.warning("Still over limit — dropped all context.")
-
-    return full_context
+    return "\n\n".join(filter(None, [retrieved_context, episodic_context, directive_block]))

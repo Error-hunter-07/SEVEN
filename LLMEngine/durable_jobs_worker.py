@@ -1,0 +1,83 @@
+"""Run persistent background jobs with leases and retries."""
+import threading
+import time
+import uuid
+
+from Database import durable_jobs_db_client as jobs
+from GlobalHelpers.logger import get_logger
+
+log = get_logger(__name__)
+_wake = threading.Condition()
+_workers = {}
+_LEASE_SECONDS = 120
+
+
+def enqueue(kind, payload, job_id=None):
+    job_id = jobs.enqueue_job(kind, payload, job_id)
+    with _wake:
+        _wake.notify_all()
+    return job_id
+
+
+def _renew(job_id, owner, stopped):
+    # Keep the lease alive while a model request is in flight.
+    while not stopped.wait(_LEASE_SECONDS / 3):
+        try:
+            jobs.renew_lease(job_id, owner, _LEASE_SECONDS)
+        except Exception:
+            log.exception("Could not renew job lease %s", job_id)
+
+
+def _run(kind, handler):
+    owner = uuid.uuid4().hex
+    while True:
+        try:
+            job = jobs.claim_job(kind, owner, _LEASE_SECONDS)
+            if not job:
+                with _wake:
+                    _wake.wait(timeout=1)
+                continue
+            job_id, payload = job
+            stopped = threading.Event()
+            renewer = threading.Thread(target=_renew, args=(job_id, owner, stopped), daemon=True)
+            renewer.start()
+            error = None
+            try:
+                handler(payload, job_id)
+            except Exception as exc:
+                error = type(exc).__name__
+                log.exception("Durable %s job %s failed; retained for retry", kind, job_id)
+            finally:
+                stopped.set()
+                renewer.join()
+            if error:
+                jobs.retry_job(job_id, owner, error)
+            else:
+                jobs.complete_job(job_id, owner, kind)
+            with _wake:
+                _wake.notify_all()
+        except Exception:
+            log.exception("Durable %s worker failed", kind)
+            with _wake:
+                _wake.wait(timeout=2)
+
+
+def start(kind, handler):
+    with _wake:
+        if kind not in _workers:
+            thread = threading.Thread(target=_run, args=(kind, handler), daemon=True,
+                                      name=f"Durable-{kind}")
+            _workers[kind] = thread
+            thread.start()
+
+
+def flush(kind, timeout=120):
+    """Wait for acknowledgements. Timed-out jobs remain in SQLite."""
+    deadline = time.monotonic() + timeout
+    while jobs.count_pending_jobs(kind):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        with _wake:
+            _wake.wait(min(remaining, 1))
+    return True

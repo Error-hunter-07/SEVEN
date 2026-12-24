@@ -36,6 +36,7 @@ except ImportError:
 
 import requests
 import PromptBuilder.prompt_builder as prompt_builder
+from PromptBuilder.token_manager import prepare_request
 import Runtime.process_manager as process_manager_module
 import ToolCalling.executor as tool_executor
 
@@ -112,6 +113,8 @@ def request_completion(
     request_messages: list[dict],
     use_tools: bool = True,
     allowed_tool_names: set[str] | frozenset[str] | None = None,
+    memory_context: str = "",
+    current_index: int = 0,
 ) -> dict:
     """
     Returns a dict with:
@@ -154,6 +157,11 @@ def request_completion(
             for tool in available_tools
         ]
 
+    # Recalculate for every agent iteration using its actual tool schemas.
+    payload["messages"] = prepare_request(
+        request_messages, payload.get("tools"), memory_context, current_index,
+        response_tokens=MAX_RESPONSE_TOKENS,
+    )
     response = llm_request_lock.post_completion(payload, timeout=180)
     response.raise_for_status()
     data    = response.json()
@@ -199,13 +207,10 @@ def ask_llm(query: str, progress_callback=None) -> str | None:
     # redundant after the first call.
     history_manager.set_system_message(prompt_builder.SYSTEM_PROMPT)
 
-    # The dynamic part (retrieved semantic memory + any triggered
-    # episodic recall) is now glued onto THIS turn's user message instead
-    # of the system message, so only this small, always-new tail needs
-    # reprocessing each turn rather than the whole prompt.
+    # CHANGED: Keep the query separate from retrieved memory in history.
+    # The request budgeter attaches the memory that fits each iteration.
     dynamic_context = prompt_builder.build_dynamic_context(query)
-    user_turn_content = f"{dynamic_context}\n\n{query}" if dynamic_context.strip() else query
-    user_message = {"role": "user", "content": user_turn_content}
+    user_message = {"role": "user", "content": query}
 
     try:
         # The task loop owns the iteration policy. This callback records progress
@@ -230,8 +235,13 @@ def ask_llm(query: str, progress_callback=None) -> str | None:
                 progress_callback(event)
 
         request_messages = history_manager.get_trimmed_history() + [user_message]
+
+        def complete(messages, **kwargs):
+            return request_completion(messages, memory_context=dynamic_context,
+                                      current_index=len(request_messages) - 1, **kwargs)
+
         loop_result = run_agent_loop(
-            initial_messages=request_messages, complete=request_completion,
+            initial_messages=request_messages, complete=complete,
             execute_tools=tool_executor.execute_tool_calls,
             on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
         )

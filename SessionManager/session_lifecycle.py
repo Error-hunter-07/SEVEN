@@ -364,9 +364,9 @@ def on_session_end(session_id: str) -> None:
     session has been closed once, is_session_active() returns False and
     every subsequent call is a fast no-op.
     """
-    from Database import durable_jobs
+    from Database import durable_jobs_db_client
     # CHANGED: A timed-out chunk still needs its session row on replay.
-    if durable_jobs.has_pending_session("chunk", session_id):
+    if durable_jobs_db_client.has_pending_session_jobs("chunk", session_id):
         log.warning("Keeping session %s for pending durable chunk jobs.", session_id)
         return
     if not active_sessions_db_client.is_session_active(session_id):
@@ -588,8 +588,8 @@ def _recover_stale_sessions(current_session_id: str) -> None:
 
     for stale in stale_sessions:
         try:
-            from Database import durable_jobs
-            if durable_jobs.has_pending_session("chunk", stale["session_id"]):
+            from Database import durable_jobs_db_client
+            if durable_jobs_db_client.has_pending_session_jobs("chunk", stale["session_id"]):
                 log.warning("Deferring recovery of %s until its chunks finish.", stale["session_id"])
                 continue
             _finalize_crashed_session(stale)

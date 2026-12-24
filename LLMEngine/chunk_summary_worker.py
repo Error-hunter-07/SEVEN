@@ -3,7 +3,8 @@
 CHANGED: Persist the source turns before processing. A receipt makes the
 SQLite summary append safe to replay after a crash.
 """
-from Database import durable_jobs, local_db
+from LLMEngine import durable_jobs_worker as durable_jobs
+from Database import durable_jobs_db_client
 import LLMEngine.reflection_worker as reflection_worker
 import MemoryManagement.episodic_memory.summarizer as summarizer
 
@@ -15,36 +16,13 @@ def queue_chunk(session_id, turns, *, reflect=False, goal=None, last_error=None,
 
 
 def _process(payload, job_id):
-    import json
-    conn = local_db.get_connection()
-    durable_jobs._connection()
-    conn.execute("CREATE TABLE IF NOT EXISTS chunk_receipts (id TEXT PRIMARY KEY, summary TEXT NOT NULL)")
-    receipt = conn.execute("SELECT summary FROM chunk_receipts WHERE id=?", (job_id,)).fetchone()
-    summary = receipt["summary"] if receipt else summarizer.summarize_chunk(payload["turns"])
-    if not summary:
-        raise RuntimeError("Chunk summary unavailable")
-    # The receipt and session update commit together. A replay uses the same
-    # summary even if the model would produce different text on a second run.
+    receipt = durable_jobs_db_client.get_chunk_receipt(job_id)
     if not receipt:
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            existing = conn.execute("SELECT summary FROM chunk_receipts WHERE id=?", (job_id,)).fetchone()
-            if existing:
-                summary = existing["summary"]
-            else:
-                row = conn.execute("SELECT chunk_summaries FROM active_sessions WHERE session_id=?",
-                                   (payload["session_id"],)).fetchone()
-                if row is None:
-                    raise RuntimeError("Session missing for pending chunk")
-                summaries = json.loads(row["chunk_summaries"] or "[]")
-                summaries.append(summary)
-                conn.execute("UPDATE active_sessions SET chunk_summaries=? WHERE session_id=?",
-                             (json.dumps(summaries), payload["session_id"]))
-                conn.execute("INSERT INTO chunk_receipts VALUES (?,?)", (job_id, summary))
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+        summary = summarizer.summarize_chunk(payload["turns"])
+        if not summary:
+            raise RuntimeError("Chunk summary unavailable")
+        # The DB client commits the receipt and session update together.
+        durable_jobs_db_client.save_chunk_summary(job_id, payload["session_id"], summary)
     if payload["reflect"]:
         from Database.active_sessions_db_client import get_chunk_summaries
         reflection_worker.queue_reflection_job(

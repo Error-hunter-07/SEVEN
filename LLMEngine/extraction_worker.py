@@ -3,7 +3,7 @@
 CHANGED: Each turn is committed to SQLite before queue_turn returns. Failed
 model calls remain pending for retry after a restart.
 """
-from Database import durable_jobs
+from LLMEngine import durable_jobs_worker as durable_jobs
 from MemoryManagement.semantic_memory.memory_extractor import extract_and_store_batch
 
 
