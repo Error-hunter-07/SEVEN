@@ -18,6 +18,10 @@ PIPELINE PER SESSION BUNDLE:
   8. _link_memories_to_nodes(resolved, bundle)             → kg_memory_nodes
   9. kg_sleep_queue_client.mark_processed(session_id)      → stamps queue row
 
+  Steps 3–9 are planned against a snapshot and applied in one live SQLite
+  transaction. The model request runs before the write lock is acquired.
+  Resolutions are checked again under that lock in case the graph changed.
+
 FAILURE HANDLING:
   extraction returns None  → session skipped (stays pending, retried next /sleep)
   extraction returns []    → LLM found nothing; mark_processed() called anyway
@@ -26,6 +30,8 @@ FAILURE HANDLING:
   proposal returns []      → nothing to write; mark_processed() called
   All validator rejections → logged; valid ops executed, session still marked done
   Duplicate edge rejection → auto-converted to update_edge_confidence
+  Required write or acknowledgement failure → roll back the session's changes
+                                               and leave it pending
 
 SLEEP REPORT:
   run_sleep_cycle() returns a SleepReport dataclass summarising everything
@@ -97,196 +103,143 @@ class SleepReport:
 # Internal: execute valid operations
 # ---------------------------------------------------------------------------
 
-def _execute_valid_ops(
-    validation_results: list,
-    report: SleepReport,
-) -> None:
-    """
-    Execute every operation that passed validation, update report counts.
+def _require_write(result, description):
+    if not result:
+        raise RuntimeError(f"Graph write failed: {description}")
+    return result
 
-    Duplicate-edge rejections (duplicate_edge_id set) are auto-converted
-    to update_edge_confidence using the existing edge id and the original
-    confidence value — the information is not lost.
-    """
-    from KnowledgeGraph.validator import ValidationResult
-    from KnowledgeGraph.operation_proposer import ProposedOperation
 
+def _execute_valid_ops(validation_results, report):
+    """
+    Apply validated operations inside the caller's SQLite transaction.
+
+    Rejected proposals are expected and counted. A failed write is different:
+    raise so the caller rolls back the graph and leaves the session pending.
+    """
     for vr in validation_results:
-        if vr.is_valid:
-            op = vr.op
-            try:
-                if op.op_type == "insert_edge":
-                    weight = RELATION_DEFAULT_WEIGHTS.get(op.relation, 0.5)
-                    eid = kg.insert_edge(
-                        source_id           = op.source_id,
-                        target_id           = op.target_id,
-                        relation            = op.relation,
-                        confidence          = op.confidence,
-                        weight              = weight,
-                        evidence_memory_ids = op.evidence_memory_ids,
-                    )
-                    if eid:
-                        report.edges_inserted += 1
-                        kg.log_graph_operation(
-                            "insert_edge", "edge", eid,
-                            details={"relation": op.relation, "confidence": op.confidence},
-                            source="sleep_pipeline",
-                        )
-
-                elif op.op_type == "update_edge_confidence":
-                    ok = kg.update_edge_confidence(op.edge_id, op.confidence)
-                    if ok:
-                        report.edges_updated += 1
-
-                elif op.op_type == "deactivate_edge":
-                    ok = kg.deactivate_edge(op.edge_id)
-                    if ok:
-                        report.edges_deactivated += 1
-                        kg.log_graph_operation(
-                            "deactivate_edge", "edge", op.edge_id,
-                            details={"reasoning": op.reasoning},
-                            source="sleep_pipeline",
-                        )
-
-                elif op.op_type == "add_alias":
-                    ok = kg.add_alias(op.node_id, op.alias)
-                    if ok:
-                        report.aliases_added += 1
-
-            except Exception:
-                log.exception("_execute_valid_ops: error executing op_type=%s.", op.op_type)
-
-        else:
+        op = vr.op
+        if not vr.is_valid:
             report.ops_rejected += 1
-
-            # Auto-convert duplicate-edge rejection to update_edge_confidence
-            if vr.duplicate_edge_id and vr.op.op_type == "insert_edge":
-                try:
-                    ok = kg.update_edge_confidence(vr.duplicate_edge_id, vr.op.confidence)
-                    if ok:
-                        report.edges_updated += 1
-                        report.ops_converted += 1
-                        log.info(
-                            "_execute_valid_ops: auto-converted duplicate insert_edge → "
-                            "update_edge_confidence on edge [%s].",
-                            vr.duplicate_edge_id[:8],
-                        )
-                except Exception:
-                    log.exception("_execute_valid_ops: auto-convert failed for duplicate edge.")
+            if vr.duplicate_edge_id and op.op_type == "insert_edge":
+                _require_write(kg.update_edge_confidence(vr.duplicate_edge_id, op.confidence),
+                               "update duplicate edge")
+                report.edges_updated += 1
+                report.ops_converted += 1
             else:
-                log.info(
-                    "_execute_valid_ops: op_type=%s rejected — %s",
-                    vr.op.op_type, vr.rejection_reason[:80],
-                )
+                log.info("Rejected %s: %s", op.op_type, vr.rejection_reason)
+            continue
+
+        if op.op_type == "insert_edge":
+            eid = _require_write(kg.insert_edge(
+                source_id=op.source_id, target_id=op.target_id, relation=op.relation,
+                confidence=op.confidence, weight=RELATION_DEFAULT_WEIGHTS.get(op.relation, 0.5),
+                evidence_memory_ids=op.evidence_memory_ids), "insert edge")
+            _require_write(kg.log_graph_operation("insert_edge", "edge", eid,
+                details={"relation": op.relation, "confidence": op.confidence},
+                source="sleep_pipeline"), "audit edge")
+            report.edges_inserted += 1
+        elif op.op_type == "update_edge_confidence":
+            _require_write(kg.update_edge_confidence(op.edge_id, op.confidence), "update edge")
+            report.edges_updated += 1
+        elif op.op_type == "deactivate_edge":
+            _require_write(kg.deactivate_edge(op.edge_id), "deactivate edge")
+            _require_write(kg.log_graph_operation("deactivate_edge", "edge", op.edge_id,
+                details={"reasoning": op.reasoning}, source="sleep_pipeline"), "audit deactivation")
+            report.edges_deactivated += 1
+        elif op.op_type == "add_alias":
+            if kg.add_alias(op.node_id, op.alias):
+                report.aliases_added += 1
+            elif op.alias.strip().lower() not in kg.get_aliases_for_node(op.node_id):
+                raise RuntimeError("Graph write failed: add alias")
+        else:
+            raise RuntimeError(f"Unexpected validated operation: {op.op_type}")
 
 
 # ---------------------------------------------------------------------------
 # Internal: link memories to resolved nodes
 # ---------------------------------------------------------------------------
 
-def _link_memories_to_nodes(
-    resolved: list[ResolutionResult],
-    bundle:   SessionBundle,
-    report:   SleepReport,
-) -> None:
-    """
-    Write kg_memory_nodes links: for each resolved node, link it to all
-    memory ids from this session (episodic + semantic).
-
-    This is what lets Phase 3 answer "why do you think SEVEN uses PostgreSQL?"
-    by tracing the edge back to the session memories that established it.
-    """
-    memory_ids: list[str] = []
-    if bundle.episodic_memory_id:
-        memory_ids.append(bundle.episodic_memory_id)
+def _link_memories_to_nodes(resolved, bundle, report):
+    memory_ids = ([bundle.episodic_memory_id] if bundle.episodic_memory_id else [])
     memory_ids.extend(bundle.semantic_memory_ids)
-
-    if not memory_ids:
-        return
-
-    valid_resolved = [r for r in resolved if r.node_id]
-    for res in valid_resolved:
-        for mem_id in memory_ids:
-            try:
-                mem_type = "episodic" if mem_id == bundle.episodic_memory_id else "semantic"
-                ok = kg.link_memory_to_node(
-                    node_id     = res.node_id,
-                    memory_id   = mem_id,
-                    memory_type = mem_type,
-                    relevance   = res.entity.confidence,
-                )
-                if ok:
-                    report.memories_linked += 1
-            except Exception:
-                log.exception(
-                    "_link_memories_to_nodes: failed to link node [%s] ↔ memory %s.",
-                    res.node_id[:8], mem_id,
-                )
+    for res in resolved:
+        if not res.node_id:
+            continue
+        for mem_id in dict.fromkeys(memory_ids):
+            # Existing links are safe on replay. A missing link after a
+            # failed insert must abort the transaction.
+            if kg.memory_link_exists(res.node_id, mem_id):
+                continue
+            _require_write(kg.link_memory_to_node(
+                node_id=res.node_id, memory_id=mem_id,
+                memory_type="episodic" if mem_id == bundle.episodic_memory_id else "semantic",
+                relevance=res.entity.confidence), "link memory")
+            report.memories_linked += 1
 
 
 # ---------------------------------------------------------------------------
 # Internal: process one SessionBundle through the full pipeline
 # ---------------------------------------------------------------------------
 
-def _process_bundle(bundle: SessionBundle, report: SleepReport) -> bool:
-    """
-    Run the full pipeline for one SessionBundle.
+def _process_bundle(bundle, report):
+    from Database import local_db
+    from Database.kg_sleep_queue_client import get_session_entry
 
-    Returns True if the session should be marked as processed
-    (includes the "LLM found nothing" case — empty result is still done).
-    Returns False if a LLM call failed and the session should be retried.
-    """
-    session_id = bundle.session_id
-
-    # Step 1: extract entities
     extraction = extract_entities_from_bundle(bundle)
     if extraction is None:
-        log.warning("_process_bundle: extraction failed for session=%s — skipping.", session_id)
-        return False   # retry
+        return False
 
-    if not extraction.entities:
-        log.info("_process_bundle: no entities found in session=%s — marking processed.", session_id)
-        return True    # nothing to do, but don't re-examine
+    # Resolve against an isolated SQLite snapshot first. The proposer needs
+    # node IDs, including IDs for new nodes, before it can generate edges.
+    # This keeps the LLM request outside the live database write transaction.
+    with local_db.snapshot_connection():
+        preview = resolve_entities(extraction, strict=True)
+        planned_ids = {r.entity.name: r.node_id for r in preview if r.is_new}
+        subgraph = fetch_subgraph(preview) if any(r.node_id for r in preview) else None
+        proposed = (propose_operations(preview, subgraph, [bundle], extraction.candidate_relations)
+                    if subgraph is not None else [])
 
-    # Step 2: resolve entities to graph nodes
-    resolved = resolve_entities(extraction)
-
-    valid_resolved = [r for r in resolved if r.node_id]
-    for r in valid_resolved:
-        if r.is_new:
-            report.nodes_created += 1
-            kg.log_graph_operation(
-                "insert_node", "node", r.node_id,
-                details={"name": r.node_name, "type": r.entity.type,
-                         "session_id": session_id},
-                source="sleep_pipeline",
-            )
-        else:
-            report.nodes_matched += 1
-
-    if not valid_resolved:
-        log.info("_process_bundle: all entities skipped/failed for session=%s.", session_id)
-        return True
-
-    # Step 3: fetch local subgraph for context
-    subgraph = fetch_subgraph(resolved)
-
-    # Step 4: propose graph operations
-    proposed = propose_operations(resolved, subgraph, [bundle], extraction.candidate_relations)
     if proposed is None:
-        log.warning("_process_bundle: proposal failed for session=%s — skipping.", session_id)
-        return False   # retry
+        return False
 
-    # Step 5: validate
-    if proposed:
-        validation_results = validate_operations(proposed)
+    changes = SleepReport()
+    # Re-resolve under the write lock. Another writer may have changed the
+    # graph while the model was planning. Reject a stale plan and retry it.
+    # All client commits are deferred until the queue stamp also succeeds.
+    with local_db.atomic_transaction():
+        entry = get_session_entry(bundle.session_id)
+        if entry is None:
+            raise RuntimeError("Sleep queue entry is missing")
+        if entry.get("processed_at"):
+            return True
+        resolved = resolve_entities(extraction, planned_node_ids=planned_ids, strict=True)
+        if [r.node_id for r in resolved] != [r.node_id for r in preview]:
+            raise RuntimeError("Graph changed during planning; retry session")
 
-        # Step 6: execute valid ops
-        _execute_valid_ops(validation_results, report)
+        for r in resolved:
+            if not r.node_id:
+                continue
+            if r.is_new:
+                changes.nodes_created += 1
+                _require_write(kg.log_graph_operation("insert_node", "node", r.node_id,
+                    details={"name": r.node_name, "type": r.entity.type, "session_id": bundle.session_id},
+                    source="sleep_pipeline"), "audit node")
+            else:
+                changes.nodes_matched += 1
 
-    # Step 7: link memories to resolved nodes
-    _link_memories_to_nodes(resolved, bundle, report)
+        # Validate each operation against the transaction's current state.
+        # Earlier operations may have created an edge or changed its status.
+        for operation in proposed:
+            _execute_valid_ops(validate_operations([operation], strict=True), changes)
+        _link_memories_to_nodes(resolved, bundle, changes)
+        _require_write(mark_processed(bundle.session_id), "acknowledge sleep session")
 
+    # Report only committed changes. Failed attempts may have executed
+    # several statements before rollback, so their counters are discarded.
+    for name in ("nodes_created", "nodes_matched", "edges_inserted", "edges_updated",
+                 "edges_deactivated", "aliases_added", "ops_rejected", "ops_converted",
+                 "memories_linked"):
+        setattr(report, name, getattr(report, name) + getattr(changes, name))
     return True
 
 
@@ -369,7 +322,7 @@ def run_sleep_cycle(
                 should_mark = False
 
             if should_mark:
-                mark_processed(session_id)
+                # The queue stamp was committed with the graph changes.
                 report.batches_completed += 1
                 session_success = True
                 report.sessions_processed += 1

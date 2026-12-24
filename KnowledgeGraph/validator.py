@@ -227,7 +227,7 @@ def _validate_add_alias(op):
 
 # Public API
 
-def validate_operations(proposed):
+def validate_operations(proposed, strict=False):
     """
     Validate all proposed operations and return their validation results.
 
@@ -268,6 +268,8 @@ def validate_operations(proposed):
             log.exception(
                 "validate_operations: error on op_type=%s.", op.op_type,
             )
+            if strict:
+                raise
             results.append(ValidationResult(
                 op=op, is_valid=False,
                 rejection_reason="Exception during validation.",

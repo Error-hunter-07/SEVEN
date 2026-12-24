@@ -65,6 +65,7 @@ from Database.kg_edge_client import (          # noqa: F401
 # Memory-node links + graph log
 from Database.kg_link_client import (          # noqa: F401
     link_memory_to_node,
+    memory_link_exists,
     get_memory_links_for_node,
     get_nodes_for_memory,
     unlink_memory_from_node,

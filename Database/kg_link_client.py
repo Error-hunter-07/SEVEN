@@ -147,11 +147,12 @@ def link_memory_to_node(
     now    = _now()
 
     try:
-        conn.execute(
+        cur = conn.execute(
             """
             INSERT INTO kg_memory_nodes
                 (id, node_id, memory_id, memory_type, relevance, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(node_id, memory_id) DO NOTHING
             """,
             (
                 new_id,
@@ -163,6 +164,8 @@ def link_memory_to_node(
             ),
         )
         conn.commit()
+        if cur.rowcount == 0:
+            return None
         log.debug(
             "link_memory_to_node: node [%s] ← %s memory %s (relevance=%.2f).",
             node_id[:8], memory_type, memory_id, relevance,
@@ -194,6 +197,15 @@ def link_memory_to_node(
                 node_id, memory_id, e, exc_info=True,
             )
         return None
+
+
+def memory_link_exists(node_id: str, memory_id: str) -> bool:
+    """Check the unique link key without imposing a retrieval limit."""
+    conn = local_db.get_connection()
+    return conn.execute(
+        "SELECT 1 FROM kg_memory_nodes WHERE node_id=? AND memory_id=?",
+        (node_id, memory_id),
+    ).fetchone() is not None
 
 
 def get_memory_links_for_node(

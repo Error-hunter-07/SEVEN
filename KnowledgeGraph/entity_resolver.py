@@ -152,7 +152,7 @@ def _apply_side_effects(entity, node, is_new):
 
 # Internal: resolve a single entity
 
-def _resolve_one(entity):
+def _resolve_one(entity, planned_node_id=None):
     """
     Resolve a single ExtractedEntity against the graph using the matching
     cascade. Returns a ResolutionResult with the match outcome.
@@ -219,6 +219,7 @@ def _resolve_one(entity):
         heading=entity.heading,
         confidence=entity.confidence,
         importance=min(entity.confidence, 0.6),
+        node_id=planned_node_id,
     )
     if not new_id:
         # Race condition: another process may have created the node
@@ -249,7 +250,7 @@ def _resolve_one(entity):
 
 # Public API
 
-def resolve_entities(extraction: ExtractionResult) -> list[ResolutionResult]:
+def resolve_entities(extraction: ExtractionResult, planned_node_ids=None, strict=False) -> list[ResolutionResult]:
     """
     Resolve all entities from an ExtractionResult against the Knowledge Graph.
 
@@ -270,11 +271,19 @@ def resolve_entities(extraction: ExtractionResult) -> list[ResolutionResult]:
     results = []
     for entity in extraction.entities:
         try:
-            results.append(_resolve_one(entity))
+            result = _resolve_one(entity, (planned_node_ids or {}).get(entity.name))
+            # Low-confidence entities are intentionally skipped. A missing
+            # node for an eligible entity indicates a failed write and must
+            # abort an atomic sleep operation.
+            if strict and not result.node_id and entity.confidence >= MIN_ENTITY_CONFIDENCE:
+                raise RuntimeError(f"Could not resolve entity {entity.name!r}")
+            results.append(result)
         except Exception:
             log.exception(
                 "resolve_entities: error on entity=%r", entity.name,
             )
+            if strict:
+                raise
             results.append(ResolutionResult(
                 entity=entity, node_id="", is_new=False,
                 match_method="skipped", match_confidence=0.0,

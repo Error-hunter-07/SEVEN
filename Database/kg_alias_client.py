@@ -73,14 +73,17 @@ def add_alias(node_id: str, alias: str) -> bool:
     now    = _now()
 
     try:
-        conn.execute(
+        cur = conn.execute(
             """
             INSERT INTO kg_node_aliases (id, node_id, alias, created_at)
             VALUES (?, ?, ?, ?)
+            ON CONFLICT(node_id, alias) DO NOTHING
             """,
             (new_id, node_id, normalised, now),
         )
         conn.commit()
+        if cur.rowcount == 0:
+            return False
         log.debug(
             "add_alias: [%s] alias=%r added to node [%s].",
             new_id[:8], normalised, node_id[:8],
@@ -252,15 +255,16 @@ def add_keyword(node_id: str, keyword: str) -> bool:
     now    = _now()
 
     try:
-        conn.execute(
+        cur = conn.execute(
             """
             INSERT INTO kg_node_keywords (id, node_id, keyword, created_at)
             VALUES (?, ?, ?, ?)
+            ON CONFLICT(node_id, keyword) DO NOTHING
             """,
             (new_id, node_id, normalised, now),
         )
         conn.commit()
-        return True
+        return cur.rowcount > 0
     except Exception as e:
         conn.rollback()
         import sqlite3 as _sqlite3

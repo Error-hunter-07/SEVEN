@@ -101,6 +101,7 @@ def insert_node(
     attributes: dict       = None,
     importance: float      = 0.5,
     confidence: float      = 0.5,
+    node_id: Optional[str] = None,
 ) -> Optional[str]:
     """
     Insert a new node into kg_nodes. Returns the new node's UUID on
@@ -134,7 +135,9 @@ def insert_node(
         )
 
     conn   = local_db.get_connection()
-    new_id = _new_id()
+    # A sleep plan can supply the ID used in its isolated preview. Reusing
+    # that ID lets proposed edges refer to the same node during the commit.
+    new_id = node_id or _new_id()
     now    = _now()
 
     try:
@@ -608,4 +611,4 @@ def search_nodes_by_name_prefix(
         return []
 
 
-# =========================================================================== 
+# ===========================================================================

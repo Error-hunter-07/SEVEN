@@ -76,15 +76,15 @@ ADDED (Knowledge Graph — sleep queue):
                        count_pending() also doubles as "how many
                        sessions are waiting to be processed".
 
-SCHEMA INIT: each table has its own independent _ensure_*_schema()
-function rather than one shared executescript() blob, so a DDL problem
-in one table's block can't take a working, unrelated table's init down
-with it.
+SCHEMA INIT: each table has its own _ensure_*_schema() function. All required
+definitions must succeed before the database is marked ready. A failure
+names the table and leaves initialization available for a later retry.
 """
 
 import sqlite3
 import os
 import threading
+from contextlib import contextmanager
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -107,9 +107,88 @@ def _create_connection() -> sqlite3.Connection:
 
 
 def get_connection() -> sqlite3.Connection:
+    override = getattr(_local, "override", None)
+    if override is not None:
+        return override
     if getattr(_local, "conn", None) is None:
         _local.conn = _create_connection()
     return _local.conn
+
+
+@contextmanager
+def use_connection(connection):
+    """Temporarily route this thread's DB clients to a supplied connection."""
+    previous = getattr(_local, "override", None)
+    _local.override = connection
+    try:
+        yield connection
+    finally:
+        _local.override = previous
+
+
+class _TransactionConnection:
+    """Defer client commits until the enclosing transaction completes."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.failed = False
+
+    def execute(self, *args, **kwargs):
+        try:
+            return self.connection.execute(*args, **kwargs)
+        except sqlite3.Error:
+            # Some clients catch SQLite errors and return a failure value.
+            # Remember the error even if the caller continues processing.
+            self.failed = True
+            raise
+
+    def commit(self):
+        # The outer context owns the commit for all participating clients.
+        pass
+
+    def rollback(self):
+        # A client rollback must cancel the whole unit of work. Rolling back
+        # immediately would let later client writes escape the transaction.
+        self.failed = True
+
+
+@contextmanager
+def atomic_transaction():
+    """Group client writes and acknowledgement into one SQLite commit."""
+    if getattr(_local, "override", None) is not None:
+        raise RuntimeError("Nested SQLite transactions are not supported")
+    conn = get_connection()
+    conn.execute("BEGIN IMMEDIATE")
+    transaction = _TransactionConnection(conn)
+    try:
+        with use_connection(transaction):
+            yield transaction
+        if transaction.failed:
+            raise RuntimeError("SQLite transaction marked for rollback")
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+@contextmanager
+def snapshot_connection():
+    """
+    Provide an isolated graph preview for LLM planning.
+
+    The backup gives the resolver a consistent view and permits it to create
+    provisional nodes without holding a write lock on the live database.
+    The caller must recheck resolutions when applying the plan.
+    """
+    snapshot = sqlite3.connect(":memory:")
+    snapshot.row_factory = sqlite3.Row
+    try:
+        get_connection().backup(snapshot)
+        snapshot.execute("PRAGMA foreign_keys=ON")
+        with use_connection(snapshot):
+            yield snapshot
+    finally:
+        snapshot.close()
 
 
 def _ensure_working_memory_schema(conn: sqlite3.Connection) -> None:
