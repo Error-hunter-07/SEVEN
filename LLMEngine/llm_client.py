@@ -78,10 +78,13 @@ try:
 
     from SessionManager.session_lifecycle import on_session_start
     session_id = process_manager.session_id
-    on_session_start(session_id)
+    # CHANGED: Start durable consumers before recovery so abandoned chunk
+    # jobs can resume while their active_sessions rows still exist.
     extraction_worker.start()
     chunk_summary_worker.start()  # rolling episodic chunk summarizer, every 5 turns
     reflection_worker.start()
+    chunk_summary_worker.flush_and_wait(timeout=5)
+    on_session_start(session_id)
     working_memory_lifecycle.start()   # working memory TTL pruning at startup
     episodic_memory_lifecycle.start()  # episodic memory decay-by-summarization at startup
 except Exception:

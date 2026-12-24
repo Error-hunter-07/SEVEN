@@ -6,7 +6,7 @@ Executes tool calls emitted by the LLM. Handles two sources of tool calls:
      LLM text output by parser.py. Used as fallback when the model doesn't
      support native OpenAI-style tool calling.
   2. Native API-style (OpenAI function calling format) — returned as a
-     structured list in the response. These take priority.
+     structured list in the response. Both formats may appear in one response.
 
 For native calls, returns {tool_call_id: result_string}. For tag-based calls,
 returns results under tag-N keys so the bounded loop can pass them to the
@@ -31,6 +31,24 @@ def execute_tool_calls(
     can feed real tool output back to the model instead of a placeholder."""
     results = {}
     tag_calls = parse_tool_calls(text) if text else []
+    # CHANGED: Local models sometimes emit the same call in both formats.
+    # Cache results for this response only, including failures that may have
+    # occurred after a side effect. Later iterations may intentionally repeat it.
+    seen = {}
+
+    def execute_once(call):
+        if allowed_tool_names is not None and call.get("tool") not in allowed_tool_names:
+            return f"Tool {call.get('tool')} is unavailable during planning."
+        args = call.get("arguments")
+        if call.get("invalid_arguments") or not isinstance(args, dict):
+            return _run_call(call)
+        try:
+            key = (call.get("tool"), json.dumps(args, sort_keys=True, allow_nan=False))
+        except (TypeError, ValueError):
+            return "Invalid tool arguments."
+        if key not in seen:
+            seen[key] = _run_call(call)
+        return seen[key]
 
     api_calls = []
     for tc in (native_tool_calls or []):
@@ -51,18 +69,14 @@ def execute_tool_calls(
             "invalid_arguments": args is None,
         })
 
-    for index, call in enumerate(tag_calls):
-        if allowed_tool_names is not None and call.get("tool") not in allowed_tool_names:
-            results[f"tag-{index}"] = f"Tool {call.get('tool')} is unavailable during planning."
-        else:
-            results[f"tag-{index}"] = _run_call(call)
     for call in api_calls:
-        if allowed_tool_names is not None and call.get("tool") not in allowed_tool_names:
-            result_str = f"Tool {call.get('tool')} is unavailable during planning."
-        else:
-            result_str = _run_call(call)
+        result_str = execute_once(call)
         if call.get("call_id"):
             results[call["call_id"]] = result_str
+    # Preserve a result for every tagged call as well, so both protocol
+    # representations receive the actual result without repeating the action.
+    for index, call in enumerate(tag_calls):
+        results[f"tag-{index}"] = execute_once(call)
 
     return results
 

@@ -98,6 +98,7 @@ import json
 import queue
 import threading
 import contextvars
+import uuid
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from typing import Optional
@@ -122,17 +123,6 @@ class _ReflectionJob:
     turn_count:      int
     trigger:         str           # 'chunk' | 'session_end' -- logged, not used in logic
 
-
-_reflection_queue: "queue.Queue[_ReflectionJob]" = queue.Queue()
-_worker_lock    = threading.Lock()
-_worker_started = False
-
-# flush_and_wait() support -- mirrors extraction_worker.py
-_flush_requested = threading.Event()
-_drained         = threading.Event()
-_drained.set()   # nothing pending at import time
-_pending = threading.Condition()
-_pending_count = 0
 
 _REQUEST_TIMEOUT = 45  # slightly longer than summarizer -- scoring is heavier
 
@@ -321,7 +311,7 @@ def _call_llm(job: _ReflectionJob):
 # Write to working_memory
 # ---------------------------------------------------------------------------
 
-def _write_reflections(session_id: str, directives: list) -> int:
+def _write_reflections(session_id: str, directives: list, job_id=None) -> int:
     """
     Writes each valid directive as a working_memory row with
     memory_type='reflection'. Returns the count of rows successfully
@@ -332,7 +322,7 @@ def _write_reflections(session_id: str, directives: list) -> int:
     still persist whatever was good.
     """
     written = 0
-    for raw in directives:
+    for index, raw in enumerate(directives):
         if not isinstance(raw, dict):
             log.warning("reflection_worker: skipping non-dict directive: %s", raw)
             continue
@@ -377,6 +367,8 @@ def _write_reflections(session_id: str, directives: list) -> int:
             relevance   = priority,       # same as priority -- no separate signal yet
             source      = "reflection_worker",
             expires_at  = expires_at,
+            # Stable IDs prevent replay from inserting the same job's rows twice.
+            memory_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{job_id}:{index}")) if job_id else None,
         )
 
         if mem_id:
@@ -398,144 +390,38 @@ def _write_reflections(session_id: str, directives: list) -> int:
 # Worker loop
 # ---------------------------------------------------------------------------
 
-def _process_job(job: _ReflectionJob) -> None:
-    """
-    Full pipeline for one reflection job: LLM call -> parse -> write.
-    Non-fatal throughout -- any exception is logged and the job is dropped.
-    """
-    log.debug(
-        "reflection_worker: processing job trigger=%s session=%s turns=%d chunks=%d",
-        job.trigger, job.session_id, job.turn_count, len(job.chunk_summaries),
-    )
-
+def _process_job(job: _ReflectionJob, job_id=None) -> None:
+    # CHANGED: Failed model calls or writes must reach the durable queue so
+    # it can retry them. Stable row IDs make a replay safe for SQLite writes.
     directives = _call_llm(job)
     if directives is None:
-        log.warning(
-            "reflection_worker: LLM call returned nothing for session %s (trigger=%s) -- skipping.",
-            job.session_id, job.trigger,
-        )
-        return
-
-    if not directives:
-        log.info(
-            "reflection_worker: LLM found nothing worth reflecting on "
-            "(session=%s trigger=%s) -- 0 directives written.",
-            job.session_id, job.trigger,
-        )
-        return
-
-    written = _write_reflections(job.session_id, directives)
-    log.info(
-        "reflection_worker: wrote %d/%d directive(s) for session %s (trigger=%s).",
-        written, len(directives), job.session_id, job.trigger,
-    )
+        raise RuntimeError("Reflection model unavailable or response invalid")
+    written = _write_reflections(job.session_id, directives, job_id=job_id)
+    if written != len(directives):
+        raise RuntimeError("Reflection write incomplete")
+    log.info("Reflection wrote %d directives for session %s.", written, job.session_id)
 
 
-def _reflection_worker() -> None:
-    while True:
-        job = _reflection_queue.get()
-        try:
-            _process_job(job)
-        except Exception:
-            log.exception(
-                "reflection_worker: unhandled exception processing job "
-                "(session=%s trigger=%s) -- non-fatal, continuing.",
-                job.session_id, job.trigger,
-            )
-        finally:
-            _reflection_queue.task_done()
-            global _pending_count
-            with _pending:
-                _pending_count -= 1
-                if _pending_count == 0:
-                    _drained.set()
-                    _pending.notify_all()
+def _process_durable(payload, job_id):
+    _process_job(_ReflectionJob(**payload), job_id)
 
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
-def queue_reflection_job(
-    session_id:      str,
-    chunk_summaries: list,
-    goal:            Optional[str] = None,
-    last_error:      Optional[str] = None,
-    turn_count:      int           = 0,
-    trigger:         str           = "chunk",
-) -> None:
-    """
-    Enqueue a reflection job. Non-blocking -- returns immediately.
-
-    trigger='chunk'       -- called by llm_client.py every CHUNK_INTERVAL_TURNS
-                             (same moment chunk_summary_worker.queue_chunk fires)
-    trigger='session_end' -- called by session_lifecycle.on_session_end for a
-                             final reflection pass over the whole session narrative
-
-    chunk_summaries should be the FULL list accumulated so far this session
-    (from active_sessions_db_client.get_chunk_summaries), not just the latest
-    chunk -- the LLM needs the arc to judge scope and novelty accurately.
-    """
+def queue_reflection_job(session_id, chunk_summaries, goal=None, last_error=None,
+                         turn_count=0, trigger="chunk", job_id=None):
     if not session_id:
-        log.warning("queue_reflection_job: called with empty session_id -- skipping.")
         return
-    global _pending_count
-    job = _ReflectionJob(
-        session_id      = session_id,
-        chunk_summaries = list(chunk_summaries) if chunk_summaries else [],
-        goal            = goal,
-        last_error      = last_error,
-        turn_count      = turn_count,
-        trigger         = trigger,
-    )
-    with _pending:
-        _pending_count += 1
-        _drained.clear()
-        _reflection_queue.put(job)
-    log.debug(
-        "queue_reflection_job: enqueued trigger=%s session=%s.", trigger, session_id
-    )
+    from Database import durable_jobs
+    # Persist before returning so a stopped process can resume this reflection.
+    durable_jobs.enqueue("reflection", dict(session_id=session_id,
+        chunk_summaries=list(chunk_summaries), goal=goal, last_error=last_error,
+        turn_count=turn_count, trigger=trigger), job_id=job_id)
 
 
-def flush_and_wait(timeout: float = 60.0) -> bool:
-    """
-    Blocks until the reflection queue is fully drained or `timeout` seconds
-    elapse. Call this from LLMEngine/cli.py's shutdown path BEFORE stopping
-    the background LLM server, so any queued jobs can still make their LLM
-    call.
-
-    Returns True if drained before timeout, False otherwise (logged as a
-    warning, never treated as fatal).
-    """
-    with _pending:
-        finished = _pending.wait_for(lambda: _pending_count == 0, timeout=timeout)
-    if not finished:
-        log.warning(
-            "reflection_worker.flush_and_wait timed out after %.0fs -- "
-            "some pending reflections may not have been written before shutdown.",
-            timeout,
-        )
-    return finished
+def flush_and_wait(timeout=60.0):
+    from Database import durable_jobs
+    return durable_jobs.flush("reflection", timeout)
 
 
-def start() -> None:
-    """
-    Starts the background worker thread exactly once. Propagates the
-    current contextvars so log lines from this thread stay tagged with
-    the right session_id.
-
-    Called from LLMEngine/llm_client.py's bootstrap block alongside
-    extraction_worker.start() and chunk_summary_worker.start().
-    """
-    global _worker_started
-    with _worker_lock:
-        if _worker_started:
-            return
-        ctx = contextvars.copy_context()
-        threading.Thread(
-            target = lambda: ctx.run(_reflection_worker),
-            daemon = True,
-            name   = "ReflectionWorker",
-        ).start()
-        _worker_started = True
-        log.info("reflection_worker: background thread started.")
+def start():
+    from Database import durable_jobs
+    durable_jobs.start("reflection", _process_durable)

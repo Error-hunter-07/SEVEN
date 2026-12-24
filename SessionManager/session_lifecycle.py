@@ -364,6 +364,11 @@ def on_session_end(session_id: str) -> None:
     session has been closed once, is_session_active() returns False and
     every subsequent call is a fast no-op.
     """
+    from Database import durable_jobs
+    # CHANGED: A timed-out chunk still needs its session row on replay.
+    if durable_jobs.has_pending_session("chunk", session_id):
+        log.warning("Keeping session %s for pending durable chunk jobs.", session_id)
+        return
     if not active_sessions_db_client.is_session_active(session_id):
         log.info("on_session_end(%s): session already closed — skipping duplicate call.", session_id)
         return
@@ -466,7 +471,7 @@ def on_session_end(session_id: str) -> None:
             ]
             reflection_worker.queue_reflection_job(
                 session_id, reflection_context, goal=goal, last_error=last_error,
-                turn_count=turn_count, trigger="session_end",
+                turn_count=turn_count, trigger="session_end", job_id="reflection-end-" + session_id,
             )
             if not reflection_worker.flush_and_wait(timeout=60):
                 log.warning("Reflection drain timed out for session %s.", session_id)
@@ -533,16 +538,17 @@ def on_session_end(session_id: str) -> None:
                         session_id,
                     )
     except Exception:
-        log.exception("Failed to write episodic memory for session %s (non-fatal).", session_id)
-    finally:
-        # Close the crash marker regardless of whether the episodic write
-        # above succeeded — a failed episodic insert shouldn't leave this
-        # session permanently stuck as 'in_progress' and re-swept as a
-        # phantom crash on every future startup.
-        try:
-            active_sessions_db_client.close_session(session_id)
-        except Exception:
-            log.exception("Failed to close active_sessions marker for session %s (non-fatal).", session_id)
+        log.exception("Failed to write episodic memory for session %s.", session_id)
+        return
+    # CHANGED: Keep the recovery marker when an episode write fails so its
+    # snapshot survives for the next startup recovery sweep.
+    if episode_id is None and (turn_count >= 2 or goal or completed_subtasks):
+        log.warning("Retaining session %s for recovery after failed episode write.", session_id)
+        return
+    try:
+        active_sessions_db_client.close_session(session_id)
+    except Exception:
+        log.exception("Failed to close active_sessions marker for session %s.", session_id)
 
     # 7. Session-end reflection consolidation: review all reflection rows
     #    written during this session, hard-delete noise, promote high-value
@@ -582,6 +588,10 @@ def _recover_stale_sessions(current_session_id: str) -> None:
 
     for stale in stale_sessions:
         try:
+            from Database import durable_jobs
+            if durable_jobs.has_pending_session("chunk", stale["session_id"]):
+                log.warning("Deferring recovery of %s until its chunks finish.", stale["session_id"])
+                continue
             _finalize_crashed_session(stale)
         except Exception:
             log.exception(

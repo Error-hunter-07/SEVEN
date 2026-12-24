@@ -1,124 +1,61 @@
+"""Durable rolling chunk summaries.
+
+CHANGED: Persist the source turns before processing. A receipt makes the
+SQLite summary append safe to replay after a crash.
 """
-LLMEngine/chunk_summary_worker.py
-
-Background worker for rolling episodic chunk summarization. Every 5
-turns (LLMEngine/llm_client.py checks the turn count after each
-heartbeat), the last 5 turns get queued here and summarized on this
-dedicated daemon thread — not on the main thread, and not synchronously
-inside ask_llm() — so the user's next message is never blocked waiting
-for a summarization call to finish.
-
-Mirrors LLMEngine/extraction_worker.py's shape: a queue + one daemon
-thread + contextvars propagated at start() so session-tagged logging
-still works correctly from this background thread (see
-GlobalHelpers/logger.py's session_id contextvar).
-
-Unlike extraction_worker.py, this has NO cooldown/batching logic — the
-"every 5 turns" gate already happens at the call site (llm_client.py),
-so by the time something reaches this queue it's meant to be processed
-as its own distinct chunk, not coalesced with whatever comes next.
-Coalescing chunk summaries together would lose the "in order" narrative
-structure summarize_session() depends on when it stitches them back
-together at session end.
-
-Every call into the local LLM server (via summarizer.summarize_chunk())
-goes through LLMEngine.llm_request_lock, so this worker never races the
-main chat turn or the semantic-memory extraction worker for the local
-server's single processing slot (--parallel 1).
-"""
-
-import queue
-import threading
-import contextvars
-import time
-
-import MemoryManagement.episodic_memory.summarizer as summarizer
-import Database.active_sessions_db_client as active_sessions_db_client
+from Database import durable_jobs, local_db
 import LLMEngine.reflection_worker as reflection_worker
-from GlobalHelpers.logger import get_logger
-
-log = get_logger(__name__)
-
-_chunk_queue: "queue.Queue[tuple]" = queue.Queue()
-_worker_lock = threading.Lock()
-_worker_started = False
-_pending = threading.Condition()
-_pending_count = 0
+import MemoryManagement.episodic_memory.summarizer as summarizer
 
 
-def queue_chunk(session_id: str, turns: list[tuple[str, str]], *, reflect=False,
-                goal=None, last_error=None, turn_count=0) -> None:
-    """Call this once every 5 turns (see llm_client.py's heartbeat
-    check). `turns` is a list of (user_message, assistant_reply) pairs
-    covering just this chunk — the worker summarizes them in order and
-    appends the result to active_sessions.chunk_summaries for
-    `session_id`. Non-blocking — just enqueues."""
-    if not session_id or not turns:
-        return
-    global _pending_count
-    with _pending:
-        _pending_count += 1
-    _chunk_queue.put((session_id, turns, reflect, goal, last_error, turn_count))
+def queue_chunk(session_id, turns, *, reflect=False, goal=None, last_error=None, turn_count=0):
+    if session_id and turns:
+        durable_jobs.enqueue("chunk", dict(session_id=session_id, turns=turns,
+            reflect=reflect, goal=goal, last_error=last_error, turn_count=turn_count))
 
 
-def _chunk_worker() -> None:
-    global _pending_count
-    while True:
-        session_id, turns, reflect, goal, last_error, turn_count = _chunk_queue.get()
+def _process(payload, job_id):
+    import json
+    conn = local_db.get_connection()
+    durable_jobs._connection()
+    conn.execute("CREATE TABLE IF NOT EXISTS chunk_receipts (id TEXT PRIMARY KEY, summary TEXT NOT NULL)")
+    receipt = conn.execute("SELECT summary FROM chunk_receipts WHERE id=?", (job_id,)).fetchone()
+    summary = receipt["summary"] if receipt else summarizer.summarize_chunk(payload["turns"])
+    if not summary:
+        raise RuntimeError("Chunk summary unavailable")
+    # The receipt and session update commit together. A replay uses the same
+    # summary even if the model would produce different text on a second run.
+    if not receipt:
+        conn.execute("BEGIN IMMEDIATE")
         try:
-            summary = summarizer.summarize_chunk(turns)
-            if summary:
-                saved = active_sessions_db_client.append_chunk_summary(session_id, summary)
-                if reflect and saved:
-                    reflection_worker.queue_reflection_job(
-                        session_id,
-                        active_sessions_db_client.get_chunk_summaries(session_id),
-                        goal=goal, last_error=last_error, turn_count=turn_count,
-                    )
-                log.debug("Chunk summary appended for session %s.", session_id)
+            existing = conn.execute("SELECT summary FROM chunk_receipts WHERE id=?", (job_id,)).fetchone()
+            if existing:
+                summary = existing["summary"]
             else:
-                log.warning(
-                    "Chunk summarization returned nothing for session %s — "
-                    "full_conversation backup still covers this slice.",
-                    session_id,
-                )
+                row = conn.execute("SELECT chunk_summaries FROM active_sessions WHERE session_id=?",
+                                   (payload["session_id"],)).fetchone()
+                if row is None:
+                    raise RuntimeError("Session missing for pending chunk")
+                summaries = json.loads(row["chunk_summaries"] or "[]")
+                summaries.append(summary)
+                conn.execute("UPDATE active_sessions SET chunk_summaries=? WHERE session_id=?",
+                             (json.dumps(summaries), payload["session_id"]))
+                conn.execute("INSERT INTO chunk_receipts VALUES (?,?)", (job_id, summary))
+            conn.commit()
         except Exception:
-            log.exception(
-                "Chunk summarization failed (non-fatal — full_conversation backup still covers this slice)."
-            )
-        finally:
-            _chunk_queue.task_done()
-            with _pending:
-                _pending_count -= 1
-                if _pending_count == 0:
-                    _pending.notify_all()
+            conn.rollback()
+            raise
+    if payload["reflect"]:
+        from Database.active_sessions_db_client import get_chunk_summaries
+        reflection_worker.queue_reflection_job(
+            payload["session_id"], get_chunk_summaries(payload["session_id"]),
+            goal=payload["goal"], last_error=payload["last_error"],
+            turn_count=payload["turn_count"], job_id="reflection-" + job_id)
 
 
-def flush_and_wait(timeout: float = 120.0) -> bool:
-    """Wait until all queued chunk summaries have been persisted."""
-    deadline = time.monotonic() + timeout
-    with _pending:
-        while _pending_count:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                log.warning("Chunk summary worker did not drain within %.1fs.", timeout)
-                return False
-            _pending.wait(remaining)
-    return True
+def start():
+    durable_jobs.start("chunk", _process)
 
 
-def start() -> None:
-    """Starts the background worker thread exactly once, propagating the
-    current contextvars so log lines from this thread stay tagged with
-    the right session_id instead of falling back to 'no-session'."""
-    global _worker_started
-    with _worker_lock:
-        if _worker_started:
-            return
-        ctx = contextvars.copy_context()
-        threading.Thread(
-            target=lambda: ctx.run(_chunk_worker),
-            daemon=True,
-            name="ChunkSummary",
-        ).start()
-        _worker_started = True
+def flush_and_wait(timeout=120.0):
+    return durable_jobs.flush("chunk", timeout)

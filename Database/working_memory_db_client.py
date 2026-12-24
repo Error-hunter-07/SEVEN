@@ -79,9 +79,10 @@ def _row_to_tuple(row) -> tuple:
     )
 
 
-def insert_working_memory(session_id, memory_type, key, value, priority=0.5, relevance=0.5, source=None, tags=None, expires_at=None):
+def insert_working_memory(session_id, memory_type, key, value, priority=0.5, relevance=0.5, source=None, tags=None, expires_at=None, memory_id=None):
     conn = local_db.get_connection()
-    new_id = str(uuid.uuid4())
+    # CHANGED: A durable job can supply a stable ID when replaying a write.
+    new_id = memory_id or str(uuid.uuid4())
     now = _now()
     if expires_at is None:
         expires_at = _default_expiry()
@@ -93,6 +94,7 @@ def insert_working_memory(session_id, memory_type, key, value, priority=0.5, rel
                 priority, relevance, created_at, updated_at, expires_at,
                 source, tags
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO NOTHING
             """,
             (
                 new_id, session_id, memory_type, key, json.dumps(value),

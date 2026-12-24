@@ -160,18 +160,16 @@ def test_queue_status_reports_total_and_pending(monkeypatch):
 
 
 def test_chunk_worker_flush_waits_until_summary_is_persisted(monkeypatch):
-    _disable_tiktoken_download(monkeypatch)
+    # The worker now acknowledges only after the SQLite update commits.
     from LLMEngine import chunk_summary_worker as worker
+    from Database import active_sessions_db_client as sessions
+    import uuid
 
-    persisted = []
+    sid = str(uuid.uuid4())
+    sessions.start_session(sid)
     monkeypatch.setattr(worker.summarizer, "summarize_chunk", lambda turns: "summary")
-    monkeypatch.setattr(
-        worker.active_sessions_db_client,
-        "append_chunk_summary",
-        lambda session_id, summary: persisted.append((session_id, summary)),
-    )
     worker.start()
-    worker.queue_chunk("session-test", [("last user turn", "last answer")])
-
-    assert worker.flush_and_wait(timeout=2)
-    assert persisted == [("session-test", "summary")]
+    worker.queue_chunk(sid, [("last user turn", "last answer")])
+    assert worker.flush_and_wait(timeout=3)
+    assert sessions.get_chunk_summaries(sid) == ["summary"]
+    sessions.close_session(sid)

@@ -29,22 +29,27 @@ def test_configured_background_keeps_its_endpoint(monkeypatch):
     assert sent[0][1]["json"]["model"] == "small"
 
 
-def test_completed_chunk_schedules_reflection_after_persistence(monkeypatch):
+def test_completed_chunk_schedules_reflection(monkeypatch):
+    # A persisted chunk schedules one replay-safe reflection job.
+    from Database import active_sessions_db_client as sessions
     from LLMEngine import chunk_summary_worker as worker
+    import uuid
 
+    sid = str(uuid.uuid4())
+    sessions.start_session(sid)
     events = []
     monkeypatch.setattr(worker.summarizer, "summarize_chunk", lambda turns: "summary")
-    monkeypatch.setattr(worker.active_sessions_db_client, "append_chunk_summary",
-                        lambda sid, text: events.append("saved") or True)
-    monkeypatch.setattr(worker.active_sessions_db_client, "get_chunk_summaries", lambda sid: ["summary"])
     monkeypatch.setattr(worker.reflection_worker, "queue_reflection_job",
                         lambda *args, **kwargs: events.append((args, kwargs)))
-    worker.start()
-    worker.queue_chunk("session", [("question", "answer")], reflect=True, turn_count=5)
-    assert worker.flush_and_wait(timeout=3)
-    assert events[0] == "saved"
-    assert events[1][0] == ("session", ["summary"])
-    assert events[1][1]["turn_count"] == 5
+    payload = dict(session_id=sid, turns=[("q", "a")], reflect=True,
+                   goal=None, last_error=None, turn_count=5)
+    try:
+        worker._process(payload, "test-chunk")
+        worker._process(payload, "test-chunk")
+        assert sessions.get_chunk_summaries(sid) == ["summary"]
+        assert events[0][1]["job_id"] == events[1][1]["job_id"]
+    finally:
+        sessions.close_session(sid)
 
 
 def test_reflection_flush_waits_for_active_job(monkeypatch):
@@ -54,7 +59,7 @@ def test_reflection_flush_waits_for_active_job(monkeypatch):
     entered = threading.Event()
     release = threading.Event()
 
-    def process(job):
+    def process(job, job_id):
         entered.set()
         release.wait(3)
 
