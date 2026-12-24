@@ -632,6 +632,14 @@ def _ensure_durable_jobs_schema(conn: sqlite3.Connection) -> None:
 
 
 def _ensure_schema() -> None:
+    """
+    Initialize every required table before allowing database clients to run.
+
+    SQLite's executescript() may commit earlier DDL before a later statement
+    fails. The schema functions use CREATE IF NOT EXISTS so a subsequent
+    startup can safely retry those definitions. A failed initialization must
+    leave _schema_ready false and surface the table name to the caller.
+    """
     global _schema_ready
     if _schema_ready:
         return
@@ -656,11 +664,20 @@ def _ensure_schema() -> None:
                     fn(conn)
                     conn.commit()
                     log.info("Local SQLite schema ready for '%s' at %s", name, DB_PATH)
-                except Exception:
+                except Exception as exc:
                     conn.rollback()
-                    log.exception("Failed to initialize schema for '%s' (non-fatal, other tables continue).", name)
+                    # CHANGED: Continuing here previously marked the database
+                    # ready with missing tables or indexes.
+                    #
+                    # Stop initialization at the first failure. Earlier DDL
+                    # may already be committed by executescript(), so a retry
+                    # relies on the schema functions being idempotent. Preserve
+                    # the original exception for diagnosis.
+                    log.exception("Failed to initialize required schema '%s' at %s.", name, DB_PATH)
+                    raise RuntimeError(f"Failed to initialize SQLite schema '{name}'") from exc
         finally:
             conn.close()
+        # Set this only after every schema function and commit succeeds.
         _schema_ready = True
 
 

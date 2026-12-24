@@ -90,7 +90,11 @@ def prepare_request(messages, tools, memory_context, current_index, response_tok
         return system + kept + [user] + agent
 
     # During tool work, give results room by releasing older history and
-    # optional memory first. Preserve call IDs and message ordering.
+    # optional memory first. This lets a large result use space that would
+    # otherwise be occupied by background context.
+    #
+    # Keep call IDs and message ordering intact. If the request still cannot
+    # fit, shorten result bodies and then remove older complete agent batches.
     while size(assemble()) > limit:
         if agent and kept:
             groups_kept = _turn_groups(kept, lambda m: m["role"] == "user" and

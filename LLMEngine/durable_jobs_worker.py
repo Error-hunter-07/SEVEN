@@ -20,7 +20,9 @@ def enqueue(kind, payload, job_id=None):
 
 
 def _renew(job_id, owner, stopped):
-    # Keep the lease alive while a model request is in flight.
+    # A model request can outlast the initial lease. Renew it while the
+    # handler is active so another process does not reclaim the same job.
+    # If the process dies, renewal stops and the lease can expire naturally.
     while not stopped.wait(_LEASE_SECONDS / 3):
         try:
             jobs.renew_lease(job_id, owner, _LEASE_SECONDS)
@@ -51,8 +53,13 @@ def _run(kind, handler):
                 stopped.set()
                 renewer.join()
             if error:
+                # The client schedules a later attempt in SQLite. Keeping
+                # the payload allows the worker to resume after a restart.
                 jobs.retry_job(job_id, owner, error)
             else:
+                # Acknowledge only after the handler returns successfully.
+                # A crash before this point can cause replay, so handlers
+                # need their own protection against duplicate writes.
                 jobs.complete_job(job_id, owner, kind)
             with _wake:
                 _wake.notify_all()
