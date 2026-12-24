@@ -89,7 +89,7 @@ from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
 
-DB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+DB_DIR = os.environ.get("SEVEN_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 os.makedirs(DB_DIR, exist_ok=True)
 DB_PATH = os.path.join(DB_DIR, "seven_local.db")
 

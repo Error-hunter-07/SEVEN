@@ -34,18 +34,20 @@ import time
 
 import MemoryManagement.episodic_memory.summarizer as summarizer
 import Database.active_sessions_db_client as active_sessions_db_client
+import LLMEngine.reflection_worker as reflection_worker
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
 
-_chunk_queue: "queue.Queue[tuple[str, list[tuple[str, str]]]]" = queue.Queue()
+_chunk_queue: "queue.Queue[tuple]" = queue.Queue()
 _worker_lock = threading.Lock()
 _worker_started = False
 _pending = threading.Condition()
 _pending_count = 0
 
 
-def queue_chunk(session_id: str, turns: list[tuple[str, str]]) -> None:
+def queue_chunk(session_id: str, turns: list[tuple[str, str]], *, reflect=False,
+                goal=None, last_error=None, turn_count=0) -> None:
     """Call this once every 5 turns (see llm_client.py's heartbeat
     check). `turns` is a list of (user_message, assistant_reply) pairs
     covering just this chunk — the worker summarizes them in order and
@@ -56,17 +58,23 @@ def queue_chunk(session_id: str, turns: list[tuple[str, str]]) -> None:
     global _pending_count
     with _pending:
         _pending_count += 1
-    _chunk_queue.put((session_id, turns))
+    _chunk_queue.put((session_id, turns, reflect, goal, last_error, turn_count))
 
 
 def _chunk_worker() -> None:
     global _pending_count
     while True:
-        session_id, turns = _chunk_queue.get()
+        session_id, turns, reflect, goal, last_error, turn_count = _chunk_queue.get()
         try:
             summary = summarizer.summarize_chunk(turns)
             if summary:
-                active_sessions_db_client.append_chunk_summary(session_id, summary)
+                saved = active_sessions_db_client.append_chunk_summary(session_id, summary)
+                if reflect and saved:
+                    reflection_worker.queue_reflection_job(
+                        session_id,
+                        active_sessions_db_client.get_chunk_summaries(session_id),
+                        goal=goal, last_error=last_error, turn_count=turn_count,
+                    )
                 log.debug("Chunk summary appended for session %s.", session_id)
             else:
                 log.warning(

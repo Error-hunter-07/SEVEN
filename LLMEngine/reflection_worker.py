@@ -131,6 +131,8 @@ _worker_started = False
 _flush_requested = threading.Event()
 _drained         = threading.Event()
 _drained.set()   # nothing pending at import time
+_pending = threading.Condition()
+_pending_count = 0
 
 _REQUEST_TIMEOUT = 45  # slightly longer than summarizer -- scoring is heavier
 
@@ -432,7 +434,6 @@ def _process_job(job: _ReflectionJob) -> None:
 def _reflection_worker() -> None:
     while True:
         job = _reflection_queue.get()
-        _drained.clear()
         try:
             _process_job(job)
         except Exception:
@@ -443,8 +444,12 @@ def _reflection_worker() -> None:
             )
         finally:
             _reflection_queue.task_done()
-            if _reflection_queue.empty():
-                _drained.set()
+            global _pending_count
+            with _pending:
+                _pending_count -= 1
+                if _pending_count == 0:
+                    _drained.set()
+                    _pending.notify_all()
 
 
 # ---------------------------------------------------------------------------
@@ -474,7 +479,7 @@ def queue_reflection_job(
     if not session_id:
         log.warning("queue_reflection_job: called with empty session_id -- skipping.")
         return
-    _drained.clear()
+    global _pending_count
     job = _ReflectionJob(
         session_id      = session_id,
         chunk_summaries = list(chunk_summaries) if chunk_summaries else [],
@@ -483,7 +488,10 @@ def queue_reflection_job(
         turn_count      = turn_count,
         trigger         = trigger,
     )
-    _reflection_queue.put(job)
+    with _pending:
+        _pending_count += 1
+        _drained.clear()
+        _reflection_queue.put(job)
     log.debug(
         "queue_reflection_job: enqueued trigger=%s session=%s.", trigger, session_id
     )
@@ -499,9 +507,8 @@ def flush_and_wait(timeout: float = 60.0) -> bool:
     Returns True if drained before timeout, False otherwise (logged as a
     warning, never treated as fatal).
     """
-    if _reflection_queue.empty() and _drained.is_set():
-        return True                 # nothing pending -- fast path
-    finished = _drained.wait(timeout=timeout)
+    with _pending:
+        finished = _pending.wait_for(lambda: _pending_count == 0, timeout=timeout)
     if not finished:
         log.warning(
             "reflection_worker.flush_and_wait timed out after %.0fs -- "

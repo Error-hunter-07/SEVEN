@@ -69,6 +69,12 @@ def post_completion(payload: dict, role: str = "main", timeout: float = 120.0) -
         raise ValueError(
             f"Unknown LLM role {role!r} — expected one of {sorted(_ENDPOINTS)}."
         )
+    if role == "background":
+        from GlobalHelpers.config import settings
+        if not settings.background_llm_model_path:
+            # Use the same endpoint AND lock as chat when no second server exists.
+            role = "main"
+            payload = {**payload, "model": settings.llm_model}
     url, lock = _ENDPOINTS[role]
     with lock:
         return requests.post(url, json=payload, timeout=timeout)

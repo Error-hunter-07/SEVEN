@@ -1,5 +1,19 @@
 # SEVEN — Setup
 
+## Background routing and tests
+
+When no background model path is configured, background requests use the main
+model and its request lock. Chat can wait for background work. A configured
+background server that fails to start does not automatically fall back.
+
+Reflection starts with the application. Completed five-turn summaries schedule
+reflection jobs, and sessions with at least two turns schedule a final pass.
+
+Run `python -m pytest -q -p no:cacheprovider` from the project root. Tests use
+temporary SQLite storage and a Chroma stub. Live model and embedding
+integration require separate verification. GitHub Actions runs tests on pushes
+and pull requests.
+
 ## Requirements
 
 - Python 3.13+ (developed on 3.13.5)

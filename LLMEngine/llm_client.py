@@ -49,6 +49,7 @@ from LLMEngine.agent_loop import run_agent_loop, MAX_TOOL_ITERATIONS_PER_TASK
 import LLMEngine.tool_schema as tool_schema
 import LLMEngine.extraction_worker as extraction_worker
 import LLMEngine.chunk_summary_worker as chunk_summary_worker
+import LLMEngine.reflection_worker as reflection_worker
 import LLMEngine.llm_request_lock as llm_request_lock
 import MemoryManagement.working_memory.memory_lifecycle as working_memory_lifecycle
 import MemoryManagement.episodic_memory.memory_lifecycle as episodic_memory_lifecycle
@@ -80,6 +81,7 @@ try:
     on_session_start(session_id)
     extraction_worker.start()
     chunk_summary_worker.start()  # rolling episodic chunk summarizer, every 5 turns
+    reflection_worker.start()
     working_memory_lifecycle.start()   # working memory TTL pruning at startup
     episodic_memory_lifecycle.start()  # episodic memory decay-by-summarization at startup
 except Exception:
@@ -263,7 +265,12 @@ def ask_llm(query: str, progress_callback=None) -> str | None:
         try:
             turn_count = active_sessions_db_client.get_turn_count(process_manager.session_id)
             if turn_count > 0 and turn_count % CHUNK_INTERVAL_TURNS == 0 and _current_chunk_turns:
-                chunk_summary_worker.queue_chunk(process_manager.session_id, list(_current_chunk_turns))
+                chunk_summary_worker.queue_chunk(
+                    process_manager.session_id, list(_current_chunk_turns),
+                    reflect=True, goal=scratchpad_state.scratchpad.get_current_goal(),
+                    last_error=scratchpad_state.scratchpad.get_last_error(),
+                    turn_count=turn_count,
+                )
                 _current_chunk_turns.clear()
         except Exception:
             log.exception("Failed to queue rolling chunk summary (non-fatal).")

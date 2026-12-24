@@ -20,6 +20,7 @@ COMMANDS:
 
 from LLMEngine.llm_client import ask_llm, process_manager, flush_pending_chunk
 import LLMEngine.extraction_worker as extraction_worker
+import LLMEngine.reflection_worker as reflection_worker
 import Runtime.background_process as background_process
 from SessionManager.session_lifecycle import on_session_end
 from GlobalHelpers.logger import get_logger
@@ -171,6 +172,11 @@ def run() -> None:
             on_session_end(process_manager.session_id)
         except Exception:
             log.exception("on_session_end failed during shutdown (non-fatal).")
+        try:
+            if not reflection_worker.flush_and_wait(timeout=60):
+                log.warning("Reflection work remains at shutdown.")
+        except Exception:
+            log.exception("Failed to flush reflection worker during shutdown.")
         try:
             process_manager.stop_from_cli()
         except Exception:
