@@ -32,7 +32,7 @@ def test_configured_background_keeps_its_endpoint(monkeypatch):
 def test_completed_chunk_schedules_reflection(monkeypatch):
     # A persisted chunk schedules one replay-safe reflection job.
     from Database import active_sessions_db_client as sessions
-    from LLMEngine import chunk_summary_worker as worker
+    from LLMEngine.workers import chunk_summary_worker as worker
     import uuid
 
     sid = str(uuid.uuid4())
@@ -54,7 +54,7 @@ def test_completed_chunk_schedules_reflection(monkeypatch):
 
 def test_reflection_flush_waits_for_active_job(monkeypatch):
     import threading
-    from LLMEngine import reflection_worker as worker
+    from LLMEngine.workers import reflection_worker as worker
 
     entered = threading.Event()
     release = threading.Event()

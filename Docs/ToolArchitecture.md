@@ -194,7 +194,7 @@ Uses 4 candidate generation methods (exact name, alias, keyword, semantic) fused
 
 ## Tool schema generation
 
-`LLMEngine/tool_schema.py` converts the flat `{param_name: description}` dict from each `Tool` into OpenAI-compatible JSON Schema:
+`ToolCalling/tool_schema.py` converts the flat `{param_name: description}` dict from each `Tool` into OpenAI-compatible JSON Schema:
 
 ```python
 {"param_name": "str - A self-contained fact"}  →
@@ -266,7 +266,7 @@ All errors are non-fatal — a failed tool call never crashes the turn or blocks
 | `ToolCalling/register.py` | Central tool registry + all tool registrations |
 | `ToolCalling/parser.py` | Tag-based `<tool_call>` regex parser |
 | `ToolCalling/executor.py` | Tool call dispatch + result collection |
-| `LLMEngine/tool_schema.py` | `{param: description}` → JSON Schema conversion |
+| `ToolCalling/tool_schema.py` | `{param: description}` → JSON Schema conversion |
 | `LLMEngine/response_parser.py` | Storage-safe tag stripping + ANSI display formatting |
 | `Tools/scratchpad_tool.py` | Scratchpad bridge (planning, execution, reflection state) |
 | `Tools/working_memory_tool.py` | Working memory bridge (session-scoped facts) |

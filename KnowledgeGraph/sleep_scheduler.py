@@ -47,8 +47,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from Database.kg_sleep_queue_client import mark_processed, count_pending
-import Database.kg_db_client as kg
+from Database.knowledge_graph.kg_sleep_queue_client import mark_processed, count_pending
+import Database.knowledge_graph.kg_db_client as kg
 from KnowledgeGraph.constants import MAX_BATCHES_PER_SLEEP, RELATION_DEFAULT_WEIGHTS, MAX_RETRIES
 from KnowledgeGraph.memory_selector import get_next_batch, get_queue_status, SessionBundle
 from KnowledgeGraph.entity_extractor import extract_entities_from_bundle, ExtractionResult
@@ -183,7 +183,7 @@ def _link_memories_to_nodes(resolved, bundle, report):
 
 def _process_bundle(bundle, report):
     from Database import local_db
-    from Database.kg_sleep_queue_client import get_session_entry
+    from Database.knowledge_graph.kg_sleep_queue_client import get_session_entry
 
     extraction = extract_entities_from_bundle(bundle)
     if extraction is None:

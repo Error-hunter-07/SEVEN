@@ -39,7 +39,7 @@ def test_background_model_settings_are_optional(monkeypatch):
 
 
 def test_tool_schema_only_requires_parameters_without_defaults():
-    from LLMEngine.tool_schema import build_tool_schema
+    from ToolCalling.tool_schema import build_tool_schema
 
     def sample(required, optional="default"):
         return required, optional
@@ -51,7 +51,7 @@ def test_tool_schema_only_requires_parameters_without_defaults():
 
 def test_tool_schema_preserves_array_and_object_types():
     from typing import Any
-    from LLMEngine.tool_schema import build_tool_schema
+    from ToolCalling.tool_schema import build_tool_schema
 
     def sample(items: list[str], metadata: dict[str, int], value: Any = None):
         return items, metadata, value
@@ -161,7 +161,7 @@ def test_queue_status_reports_total_and_pending(monkeypatch):
 
 def test_chunk_worker_flush_waits_until_summary_is_persisted(monkeypatch):
     # The worker now acknowledges only after the SQLite update commits.
-    from LLMEngine import chunk_summary_worker as worker
+    from LLMEngine.workers import chunk_summary_worker as worker
     from Database import active_sessions_db_client as sessions
     import uuid
 

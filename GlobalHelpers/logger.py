@@ -56,7 +56,7 @@ def get_session_id() -> str:
     """Public getter for the current session id. Reads the same
     contextvar the logging filter uses, so it stays correct even from a
     background thread that had contextvars.copy_context() propagated
-    into it (see LLMEngine/extraction_worker.py for the pattern this
+    into it (see LLMEngine/workers/extraction_worker.py for the pattern this
     relies on)."""
     return _session_id_ctx.get()
 

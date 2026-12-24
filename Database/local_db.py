@@ -16,7 +16,7 @@ collection would have been pure redundancy, not defense in depth.
 CHANGED: active_sessions gained three columns to make crash recovery
 genuinely useful instead of a last-resort guess:
   - chunk_summaries: rolling 5-turn summaries, written live during the
-    session (see LLMEngine/chunk_summary_worker.py), so a crash mid-way
+    session (see LLMEngine/workers/chunk_summary_worker.py), so a crash mid-way
     through a long session still has real narrative content to recover
     from, not just whatever's in working_memory.
   - full_conversation: the raw message history, overwritten each turn,
@@ -64,7 +64,7 @@ ADDED (Knowledge Graph — sleep queue):
                        and the sleep pipeline processing it. Populated
                        in SessionManager/session_lifecycle.py's
                        on_session_end (and crash recovery's
-                       _finalize_crashed_session) BEFORE the
+                       session_recovery.finalize_crashed_session) BEFORE the
                        active_sessions row is deleted, so the session's
                        episodic id, semantic memory ids, and narrative
                        text all survive past close_session(). The sleep

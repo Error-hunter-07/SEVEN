@@ -163,7 +163,7 @@ class ProcessManager:
             # template — WITHOUT --jinja it uses a minimal built-in
             # template matcher that ignores that field entirely. This
             # field is sent in 7 places across the codebase
-            # (LLMEngine/reflection_worker.py, KnowledgeGraph/
+            # (LLMEngine/workers/reflection_worker.py, KnowledgeGraph/
             # operation_proposer.py, KnowledgeGraph/entity_extractor.py,
             # SessionManager/session_lifecycle.py, MemoryManagement/
             # semantic_memory/memory_extractor.py, and both calls in

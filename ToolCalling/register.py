@@ -5,7 +5,7 @@ Central registry of all tools the LLM can call. The ToolRegistry maps
 tool names to Tool objects (name, description, parameters, callable).
 
 Tools are registered once at module load time. The LLM sees them as
-OpenAI-compatible function schemas via LLMEngine/tool_schema.py, and
+OpenAI-compatible function schemas via ToolCalling/tool_schema.py, and
 ToolCalling/executor.py dispatches incoming tool calls to the matching
 registered function.
 

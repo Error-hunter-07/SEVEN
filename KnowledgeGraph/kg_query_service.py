@@ -25,8 +25,8 @@ import math
 from dataclasses import dataclass
 from typing import Tuple
 
-import Database.kg_node_client as kg_node_client
-import Database.kg_alias_client as kg_alias_client
+import Database.knowledge_graph.kg_node_client as kg_node_client
+import Database.knowledge_graph.kg_alias_client as kg_alias_client
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -102,7 +102,7 @@ def _search_semantic(query: str, k: int = 5) -> list[str]:
     then the memory->node link table surfaces the node."""
     from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
     import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
-    import Database.kg_link_client as kg_link_client
+    import Database.knowledge_graph.kg_link_client as kg_link_client
 
     node_ids = []
     for hit in semantic_memory.retrieve(query, k=k, update_access=True):

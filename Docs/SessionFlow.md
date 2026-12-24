@@ -129,7 +129,7 @@ ask_llm(query)
 
 While the user's turn is being processed, several background workers may be active:
 
-### Extraction worker (`LLMEngine/extraction_worker.py`)
+### Extraction worker (`LLMEngine/workers/extraction_worker.py`)
 
 - **Trigger**: every turn, queued via `extraction_worker.queue_turn()`
 - **Batching**: accumulates turns, flushes when either:
@@ -138,13 +138,13 @@ While the user's turn is being processed, several background workers may be acti
 - **LLM call**: `memory_extractor.extract_and_store_batch()` — extracts 1-3 facts
 - **Output**: stored in ChromaDB semantic memory (with deduplication)
 
-### Chunk summary worker (`LLMEngine/chunk_summary_worker.py`)
+### Chunk summary worker (`LLMEngine/workers/chunk_summary_worker.py`)
 
 - **Trigger**: every 5 turns, queued via `chunk_summary_worker.queue_chunk()`
 - **LLM call**: `summarizer.summarize_chunk()` — produces a rough narrative note
 - **Output**: appended to `active_sessions.chunk_summaries` (used at session end for episodic summary)
 
-### Reflection worker (`LLMEngine/reflection_worker.py`)
+### Reflection worker (`LLMEngine/workers/reflection_worker.py`)
 
 - **Trigger**: every 5 turns + session end
 - **LLM call**: produces up to 5 behavioral directives, each scored on 5 criteria
@@ -205,7 +205,7 @@ on_session_end(session_id)
 └────────────────────────────────────────────────────────────────┘
   ↓
 ┌─ Reflection consolidation ─────────────────────────────────────┐
-│  _consolidate_reflections(session_id)                          │
+│  consolidate_reflections(session_id)                          │
 │    → fetch all memory_type='reflection' rows for this session  │
 │    → skip if < 2 rows                                          │
 │    → ONE background LLM call → classify each as:               │
@@ -238,11 +238,11 @@ Application starts
 on_session_start(new_session_id)
   ↓
 ┌─ Crash recovery sweep ─────────────────────────────────────────┐
-│  _recover_stale_sessions(current_session_id)                   │
+│  recover_stale_sessions(current_session_id)                   │
 │    → active_sessions WHERE status='in_progress'                │
 │      AND session_id != current_session_id                      │
 │    → for each stale row:                                       │
-│       _finalize_crashed_session(stale_row)                     │
+│       finalize_crashed_session(stale_row)                     │
 └────────────────────────────────────────────────────────────────┘
   ↓
 ┌─ Finalize each crashed session ──────────────────────────────────┐
@@ -397,9 +397,9 @@ The system prompt itself is never trimmed — it's a fixed constant set once per
 | `LLMEngine/cli.py` | REPL loop, /stop and /sleep handlers |
 | `LLMEngine/llm_client.py` | `ask_llm()`, `request_completion()`, bootstrap |
 | `LLMEngine/history_manager.py` | Conversation history + trimming |
-| `LLMEngine/extraction_worker.py` | Background semantic extraction queue |
-| `LLMEngine/chunk_summary_worker.py` | Background chunk summarization |
-| `LLMEngine/reflection_worker.py` | Background reflection generation |
+| `LLMEngine/workers/extraction_worker.py` | Background semantic extraction queue |
+| `LLMEngine/workers/chunk_summary_worker.py` | Background chunk summarization |
+| `LLMEngine/workers/reflection_worker.py` | Background reflection generation |
 | `LLMEngine/llm_request_lock.py` | Per-role LLM request locking |
 | `SessionManager/session_lifecycle.py` | `on_session_start`, `on_session_end`, crash recovery |
 | `SessionManager/session_generator.py` | UUID session ID generation |

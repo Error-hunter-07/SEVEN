@@ -1,10 +1,10 @@
 """
-Database/kg_db_client.py
+Database/knowledge_graph/kg_db_client.py
 
 Facade that re-exports the entire Knowledge Graph DB layer from one import.
 
 Phase 2 (sleep pipeline) and Phase 3 (retrieval) import from here:
-    from Database import kg_db_client
+    from Database.knowledge_graph import kg_db_client
     kg_db_client.insert_node(...)
     kg_db_client.insert_edge(...)
 
@@ -21,7 +21,7 @@ The actual implementations live in:
 # This was a new thing which i understood today
 
 # Node CRUD
-from Database.kg_node_client import (          # noqa: F401
+from Database.knowledge_graph.kg_node_client import (          # noqa: F401
     insert_node,
     get_node_by_id,
     get_node_by_name,
@@ -35,7 +35,7 @@ from Database.kg_node_client import (          # noqa: F401
 )
 
 # Alias + keyword index
-from Database.kg_alias_client import (         # noqa: F401
+from Database.knowledge_graph.kg_alias_client import (         # noqa: F401
     add_alias,
     get_aliases_for_node,
     get_node_by_alias,
@@ -48,7 +48,7 @@ from Database.kg_alias_client import (         # noqa: F401
 )
 
 # Edge CRUD
-from Database.kg_edge_client import (          # noqa: F401
+from Database.knowledge_graph.kg_edge_client import (          # noqa: F401
     insert_edge,
     get_edge_by_id,
     get_edges_from,
@@ -63,7 +63,7 @@ from Database.kg_edge_client import (          # noqa: F401
 )
 
 # Memory-node links + graph log
-from Database.kg_link_client import (          # noqa: F401
+from Database.knowledge_graph.kg_link_client import (          # noqa: F401
     link_memory_to_node,
     memory_link_exists,
     get_memory_links_for_node,
@@ -77,7 +77,7 @@ from Database.kg_link_client import (          # noqa: F401
 )
 
 # Shared constants
-from Database.kg_constants import (            # noqa: F401
+from Database.knowledge_graph.kg_constants import (            # noqa: F401
     NODE_TYPES,
     RELATION_TYPES,  # re-exported for convenience
     _STOPWORDS,

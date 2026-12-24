@@ -7,7 +7,7 @@ import pytest
 
 @pytest.fixture
 def graph_session(monkeypatch):
-    from Database import kg_sleep_queue_client
+    from Database.knowledge_graph import kg_sleep_queue_client
     from KnowledgeGraph import sleep_scheduler as sleep
     from KnowledgeGraph.entity_extractor import ExtractedEntity, ExtractionResult
     from KnowledgeGraph.operation_proposer import ProposedOperation
@@ -33,7 +33,7 @@ def graph_session(monkeypatch):
 
 
 def test_graph_and_acknowledgement_commit_together(graph_session):
-    from Database import kg_db_client as kg, kg_sleep_queue_client as queue
+    from Database.knowledge_graph import kg_db_client as kg, kg_sleep_queue_client as queue
 
     sleep, bundle, names = graph_session
     report = sleep.SleepReport()
@@ -50,7 +50,7 @@ def test_graph_and_acknowledgement_commit_together(graph_session):
 
 
 def test_failed_ack_rolls_back_all_graph_writes(graph_session, monkeypatch):
-    from Database import kg_db_client as kg, kg_sleep_queue_client as queue
+    from Database.knowledge_graph import kg_db_client as kg, kg_sleep_queue_client as queue
 
     sleep, bundle, names = graph_session
     report = sleep.SleepReport()
@@ -67,7 +67,8 @@ def test_failed_ack_rolls_back_all_graph_writes(graph_session, monkeypatch):
 
 
 def test_swallowed_sql_error_aborts_transaction(graph_session, monkeypatch):
-    from Database import local_db, kg_db_client as kg, kg_sleep_queue_client as queue
+    from Database import local_db
+    from Database.knowledge_graph import kg_db_client as kg, kg_sleep_queue_client as queue
 
     sleep, bundle, names = graph_session
 
@@ -86,7 +87,7 @@ def test_swallowed_sql_error_aborts_transaction(graph_session, monkeypatch):
 
 
 def test_failed_proposal_leaves_live_graph_untouched(graph_session, monkeypatch):
-    from Database import kg_db_client as kg, kg_sleep_queue_client as queue
+    from Database.knowledge_graph import kg_db_client as kg, kg_sleep_queue_client as queue
 
     sleep, bundle, names = graph_session
     # Preview nodes exist only in the snapshot if the model cannot plan.

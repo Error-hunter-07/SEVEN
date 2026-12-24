@@ -9,9 +9,9 @@ here — see LLMEngine/cli.py.
 MODULARITY: this used to be one 383-line file doing five separate jobs.
 Now split into:
     LLMEngine/history_manager.py       conversation history state + trimming
-    LLMEngine/tool_schema.py           tool parameter dict -> JSON Schema
-    LLMEngine/extraction_worker.py     background memory-extraction queue
-    LLMEngine/chunk_summary_worker.py  background rolling episodic chunk summarizer
+    ToolCalling/tool_schema.py           tool parameter dict -> JSON Schema
+    LLMEngine/workers/extraction_worker.py     background memory-extraction queue
+    LLMEngine/workers/chunk_summary_worker.py  background rolling episodic chunk summarizer
     LLMEngine/llm_request_lock.py      shared lock around every LLM HTTP call
     LLMEngine/cli.py                   the __main__ REPL loop
 llm_client.py itself is now importable as a pure library (e.g. by tests,
@@ -47,10 +47,10 @@ from GlobalHelpers.config import settings
 import LLMEngine.history_manager as history_manager
 import MemoryManagement.shortterm_memory.scratchpad as scratchpad_state
 from LLMEngine.agent_loop import run_agent_loop, MAX_TOOL_ITERATIONS_PER_TASK
-import LLMEngine.tool_schema as tool_schema
-import LLMEngine.extraction_worker as extraction_worker
-import LLMEngine.chunk_summary_worker as chunk_summary_worker
-import LLMEngine.reflection_worker as reflection_worker
+import ToolCalling.tool_schema as tool_schema
+import LLMEngine.workers.extraction_worker as extraction_worker
+import LLMEngine.workers.chunk_summary_worker as chunk_summary_worker
+import LLMEngine.workers.reflection_worker as reflection_worker
 import LLMEngine.llm_request_lock as llm_request_lock
 import MemoryManagement.working_memory.memory_lifecycle as working_memory_lifecycle
 import MemoryManagement.episodic_memory.memory_lifecycle as episodic_memory_lifecycle

@@ -50,7 +50,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from Database.kg_sleep_queue_client import get_pending_sessions, count_pending, count_total
+from Database.knowledge_graph.kg_sleep_queue_client import get_pending_sessions, count_pending, count_total
 from KnowledgeGraph.constants import BATCH_SIZE
 from GlobalHelpers.logger import get_logger
 

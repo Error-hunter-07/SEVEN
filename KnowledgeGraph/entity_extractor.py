@@ -50,6 +50,9 @@ from KnowledgeGraph.constants import (
     ENTITY_EXTRACTION_TIMEOUT,
     ENTITY_EXTRACTION_MAX_TOKENS,
     PIPELINE_TEMPERATURE,
+)
+# Prompt construction uses the same controlled vocabulary as graph validation.
+from KnowledgeGraph.prompts.entity_extraction_prompt import (
     build_entity_extraction_system,
     build_entity_extraction_user_from_bundle,
 )

@@ -63,6 +63,8 @@ from KnowledgeGraph.constants import (
     OPERATION_PROPOSAL_TIMEOUT,
     OPERATION_PROPOSAL_MAX_TOKENS,
     PIPELINE_TEMPERATURE,
+)
+from KnowledgeGraph.prompts.operation_proposal_prompt import (
     build_operation_proposal_system,
     build_operation_proposal_user,
 )

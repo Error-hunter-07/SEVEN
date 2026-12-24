@@ -1,5 +1,5 @@
 """
-Database/kg_link_client.py
+Database/knowledge_graph/kg_link_client.py
 
 Memory-node link table (kg_memory_nodes) and graph audit log
 (kg_graph_logs) for the Knowledge Graph.
@@ -16,8 +16,8 @@ import json
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.kg_constants import _now, _new_id
-from Database.kg_node_client import _row_to_node, get_node_by_id
+from Database.knowledge_graph.kg_constants import _now, _new_id
+from Database.knowledge_graph.kg_node_client import _row_to_node, get_node_by_id
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)

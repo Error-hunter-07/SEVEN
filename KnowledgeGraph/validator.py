@@ -48,7 +48,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import Database.kg_db_client as kg
+import Database.knowledge_graph.kg_db_client as kg
 from GlobalHelpers.logger import get_logger
 from KnowledgeGraph.constants import (
     RELATION_TYPES,

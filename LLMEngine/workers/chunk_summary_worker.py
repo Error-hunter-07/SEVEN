@@ -3,9 +3,9 @@
 CHANGED: Persist the source turns before processing. A receipt makes the
 SQLite summary append safe to replay after a crash.
 """
-from LLMEngine import durable_jobs_worker as durable_jobs
+from LLMEngine.workers import durable_jobs_worker as durable_jobs
 from Database import durable_jobs_db_client
-import LLMEngine.reflection_worker as reflection_worker
+import LLMEngine.workers.reflection_worker as reflection_worker
 import MemoryManagement.episodic_memory.summarizer as summarizer
 
 

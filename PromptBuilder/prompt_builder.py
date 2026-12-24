@@ -26,7 +26,7 @@ turn. See build_dynamic_context()'s own docstring for the full reasoning.
 CHANGED (reflection directives): build_dynamic_context() now appends a
 SELF-CORRECTION DIRECTIVES block drawn from working_memory rows of
 memory_type='reflection'. These are written asynchronously by
-LLMEngine/reflection_worker.py — one background LLM call fires every
+LLMEngine/workers/reflection_worker.py — one background LLM call fires every
 CHUNK_INTERVAL_TURNS (5 turns) and at session end, scoring each
 directive on 5 criteria (scope, specificity, confidence, actionable,
 novel) to set its expires_at prune duration.

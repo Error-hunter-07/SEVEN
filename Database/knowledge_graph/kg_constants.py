@@ -1,5 +1,5 @@
 """
-Database/kg_constants.py
+Database/knowledge_graph/kg_constants.py
 
 Shared constants for the Knowledge Graph DB layer.
 Imported by all kg_*_client.py modules — no other KG module imports

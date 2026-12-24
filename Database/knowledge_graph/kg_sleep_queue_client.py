@@ -1,11 +1,11 @@
 """
-Database/kg_sleep_queue_client.py
+Database/knowledge_graph/kg_sleep_queue_client.py
 
 CRUD for the kg_sleep_queue table — the durable hand-off point between
 a session ending and the Knowledge Graph sleep pipeline processing it.
 
   enqueue_session()      called from SessionManager/session_lifecycle.py
-                          (on_session_end and _finalize_crashed_session)
+                          (on_session_end and session_recovery.finalize_crashed_session)
                           BEFORE active_sessions_db_client.close_session()
                           deletes the session's raw context.
   get_pending_sessions()  called by the sleep pipeline (memory_selector.py)
@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.kg_constants import _now
+from Database.knowledge_graph.kg_constants import _now
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)

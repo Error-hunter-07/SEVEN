@@ -132,7 +132,7 @@ These are already part of `HEAD`, not part of the current uncommitted loop diff.
 |---|---|---|
 | `LLMEngine/history_manager.py:41–62` | `get_trimmed_history()` | Trims by user-turn boundaries rather than a fixed count of messages. A tool call and its result remain attached to their originating turn, avoiding a history that starts with an unmatched tool result. |
 | `LLMEngine/llm_client.py:183–301` | `ask_llm()` | The earlier implementation was changed to commit user history after a completion succeeds, feed actual native tool results into follow-up context, preserve native tool-call/result message structure, and include tag-call results in a follow-up. The current agent-loop version replaces the one-round follow-up logic while retaining the result/history guarantees. |
-| `LLMEngine/tool_schema.py:8–105` | `_annotation_schema()` and `build_tool_schema()` | Builds JSON Schema types from Python annotations (including arrays/objects and optional/union types), falls back to declared description prefixes, and marks only parameters without Python defaults as required. This avoids forcing optional values and avoids representing every value as a string. |
+| `ToolCalling/tool_schema.py:8–105` | `_annotation_schema()` and `build_tool_schema()` | Builds JSON Schema types from Python annotations (including arrays/objects and optional/union types), falls back to declared description prefixes, and marks only parameters without Python defaults as required. This avoids forcing optional values and avoids representing every value as a string. |
 | `ToolCalling/executor.py:25–105` | `execute_tool_calls()` and `_run_call()` | Malformed JSON arguments are rejected; only declared arguments are passed; tool exceptions become result strings; a `TypeError` no longer triggers a dangerous retry with no arguments. |
 | `LLMEngine/llm_client.py:152–178` | Response parsing in `request_completion()` | Uses the shared request lock, supplies missing native call IDs, and discards native tool calls when the response is explicitly truncated at the token limit. |
 
@@ -140,7 +140,7 @@ These are already part of `HEAD`, not part of the current uncommitted loop diff.
 
 | File / lines | Function or block | Change and reason |
 |---|---|---|
-| `LLMEngine/chunk_summary_worker.py:44–100` | `queue_chunk()`, `_chunk_worker()`, `flush_and_wait()` | Tracks queued/in-flight chunks with a condition and count; shutdown can wait until summaries are persisted or a timeout expires. |
+| `LLMEngine/workers/chunk_summary_worker.py:44–100` | `queue_chunk()`, `_chunk_worker()`, `flush_and_wait()` | Tracks queued/in-flight chunks with a condition and count; shutdown can wait until summaries are persisted or a timeout expires. |
 | `LLMEngine/cli.py:107–175` | `run()` | Keeps orderly shutdown behavior, including flushing background work and ending the session in the finalizer. The agent-loop addition only wires progress into the normal turn. |
 | `GlobalHelpers/config.py:58–106` | Required settings and `_load_settings()` | Background-model-specific environment settings are optional; the background model can fall back to the main model setting. This allows startup without separately configured background model values. |
 

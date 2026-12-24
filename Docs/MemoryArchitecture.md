@@ -97,7 +97,7 @@ working_memory(
 
 ### Reflection directives
 
-The reflection worker (`LLMEngine/reflection_worker.py`) produces up to 5 behavioral directives every 5 turns and at session end. Each directive is scored on 5 criteria:
+The reflection worker (`LLMEngine/workers/reflection_worker.py`) produces up to 5 behavioral directives every 5 turns and at session end. Each directive is scored on 5 criteria:
 
 | Criterion | Values |
 |-----------|--------|
@@ -131,7 +131,7 @@ LLM tool call → working_memory_tool.insert_working_memory()
 Reflection worker → working_memory_db_client.insert_working_memory()
   (memory_type='reflection')
 
-Session end → session_lifecycle._consolidate_reflections()
+Session end → reflection_consolidation.consolidate_reflections()
   → working_memory_tool.insert_working_memory()
   (memory_type='session_summary')
 ```
@@ -169,7 +169,7 @@ LLM tool call → working_memory_tool.get_working_memory()
 | `Database/working_memory_db_client.py` | All CRUD operations |
 | `MemoryManagement/working_memory/memory_lifecycle.py` | TTL expiry pruning |
 | `Tools/working_memory_tool.py` | LLM-facing tool bridge |
-| `LLMEngine/reflection_worker.py` | Background reflection generation |
+| `LLMEngine/workers/reflection_worker.py` | Background reflection generation |
 
 ---
 
@@ -214,7 +214,7 @@ Clean session end:
     → episodic_memory_store.insert_episode()
 
 Crash recovery:
-  session_lifecycle._finalize_crashed_session()
+  session_recovery.finalize_crashed_session()
     → episodic_summarizer.summarize_crashed()
     → episodic_memory_store.insert_episode()
 
@@ -380,7 +380,7 @@ Session start seed:
 | `MemoryManagement/semantic_memory/semantic_memory.py` | `SemanticMemory` class (singleton) |
 | `MemoryManagement/semantic_memory/memory_extractor.py` | LLM-based fact extraction |
 | `MemoryManagement/semantic_memory/memory_lifecycle.py` | Importance decay + pruning |
-| `LLMEngine/extraction_worker.py` | Background batching worker |
+| `LLMEngine/workers/extraction_worker.py` | Background batching worker |
 | `Tools/semantic_memory_tool.py` | LLM-facing tool bridge |
 
 ---
@@ -549,9 +549,9 @@ append_semantic_memory_id()    → records memory IDs as they're created
 
 ```
 Crash recovery:
-  session_lifecycle._recover_stale_sessions()
+  session_recovery.recover_stale_sessions()
     → finds rows still 'in_progress' from previous process
-    → _finalize_crashed_session()
+    → finalize_crashed_session()
       → tries chunk_summaries first
       → falls back to full_conversation
       → falls back to related_semantic_memory_ids
@@ -582,7 +582,7 @@ Clean session end:
 
 ## Cross-Cutting Workers
 
-### Extraction Worker (`LLMEngine/extraction_worker.py`)
+### Extraction Worker (`LLMEngine/workers/extraction_worker.py`)
 
 Batches conversation turns and flushes to semantic memory extraction. Queue + daemon thread with contextvars propagation.
 
@@ -590,11 +590,11 @@ Batches conversation turns and flushes to semantic memory extraction. Queue + da
 - `MAX_BATCH_WAIT = 90.0s` — maximum time before forced flush
 - `flush_and_wait()` for orderly shutdown before LLM server stops
 
-### Chunk Summary Worker (`LLMEngine/chunk_summary_worker.py`)
+### Chunk Summary Worker (`LLMEngine/workers/chunk_summary_worker.py`)
 
 Every 5 turns, the last 5 turns are queued and summarized on a dedicated daemon thread. Writes to `active_sessions.chunk_summaries`. All LLM calls go through `llm_request_lock`.
 
-### Reflection Worker (`LLMEngine/reflection_worker.py`)
+### Reflection Worker (`LLMEngine/workers/reflection_worker.py`)
 
 Every 5 turns + session end, produces up to 5 behavioral directives. Written to `working_memory` as `memory_type='reflection'`. Visible on the very next turn via PromptBuilder's live SQLite read.
 

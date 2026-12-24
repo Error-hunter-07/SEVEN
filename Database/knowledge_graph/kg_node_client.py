@@ -1,5 +1,5 @@
 """
-Database/kg_node_client.py
+Database/knowledge_graph/kg_node_client.py
 
 CRUD for kg_nodes — the canonical concept store of the Knowledge Graph.
 Includes the keyword index helpers (_extract_keywords, _index_node_keywords)
@@ -14,7 +14,7 @@ import re
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.kg_constants import NODE_TYPES, _STOPWORDS, _now, _new_id, RELATION_TYPES
+from Database.knowledge_graph.kg_constants import NODE_TYPES, _STOPWORDS, _now, _new_id, RELATION_TYPES
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -166,7 +166,7 @@ def insert_node(
         # Build the keyword index for this node immediately after insert.
         # Done after commit so the node row exists when keyword FK fires.
         # Imported lazily here to avoid a circular import with kg_alias_client.
-        from Database.kg_alias_client import _index_node_keywords  # noqa: PLC0415
+        from Database.knowledge_graph.kg_alias_client import _index_node_keywords  # noqa: PLC0415
         ## noqa: PLC0415 is also a linting suppression, but this one is specifically associated with Pylint.
         #it supresses the warning about importing inside a function, which is usually discouraged but necessary here to avoid circular dependencies.
         _index_node_keywords(new_id, name, heading or "")
@@ -435,7 +435,7 @@ def update_node(
         if name is not None or heading is not None:
             node = get_node_by_id(node_id)
             if node:
-                from Database.kg_alias_client import _index_node_keywords  # noqa: PLC0415
+                from Database.knowledge_graph.kg_alias_client import _index_node_keywords  # noqa: PLC0415
                 _index_node_keywords(node_id, node["name"], node["heading"])
         return True
 

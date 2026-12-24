@@ -19,8 +19,8 @@ COMMANDS:
 """
 
 from LLMEngine.llm_client import ask_llm, process_manager, flush_pending_chunk
-import LLMEngine.extraction_worker as extraction_worker
-import LLMEngine.reflection_worker as reflection_worker
+import LLMEngine.workers.extraction_worker as extraction_worker
+import LLMEngine.workers.reflection_worker as reflection_worker
 import Runtime.background_process as background_process
 from SessionManager.session_lifecycle import on_session_end
 from GlobalHelpers.logger import get_logger

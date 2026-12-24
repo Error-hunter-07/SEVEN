@@ -1,5 +1,5 @@
 """
-Database/kg_alias_client.py
+Database/knowledge_graph/kg_alias_client.py
 
 Alias and keyword index functions for the Knowledge Graph.
   Alias index  — exact alternative names, O(1) lookup.
@@ -11,8 +11,8 @@ from __future__ import annotations
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.kg_constants import _STOPWORDS, _now, _new_id
-from Database.kg_node_client import _extract_keywords, get_node_by_id, _row_to_node
+from Database.knowledge_graph.kg_constants import _STOPWORDS, _now, _new_id
+from Database.knowledge_graph.kg_node_client import _extract_keywords, get_node_by_id, _row_to_node
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)

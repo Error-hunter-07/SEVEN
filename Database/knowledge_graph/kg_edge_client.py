@@ -1,5 +1,5 @@
 """
-Database/kg_edge_client.py
+Database/knowledge_graph/kg_edge_client.py
 
 CRUD for kg_edges — directed relationships between Knowledge Graph nodes.
 Edges use a controlled relation vocabulary (RELATION_TYPES) and support
@@ -12,7 +12,7 @@ import json
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.kg_constants import RELATION_TYPES, _now, _new_id
+from Database.knowledge_graph.kg_constants import RELATION_TYPES, _now, _new_id
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)

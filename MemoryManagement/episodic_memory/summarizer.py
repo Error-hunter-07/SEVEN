@@ -10,7 +10,7 @@ from racing the main chat turn or the semantic-memory extractor.
 
 Four entry points now, one per caller:
   summarize_chunk()    — rolling, every 5 turns, called by
-                          LLMEngine/chunk_summary_worker.py. A rough
+                          LLMEngine/workers/chunk_summary_worker.py. A rough
                           narrative note, not a polished summary, since
                           it gets compressed again by summarize_session()
                           at session end. max_tokens=1400 — generous on

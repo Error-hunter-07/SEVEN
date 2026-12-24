@@ -25,7 +25,7 @@ Keyed off GlobalHelpers.logger.get_session_id() rather than a value
 passed around explicitly, because that contextvar already correctly
 propagates into background threads (the batch-extraction worker, and
 now the chunk-summary worker too) via contextvars.copy_context() — see
-LLMEngine/extraction_worker.py. That means this tracker works correctly
+LLMEngine/workers/extraction_worker.py. That means this tracker works correctly
 for writes from any of the call sites that create semantic memory
 (background extraction, the LLM's direct tool call, and
 session_lifecycle's own promotion writes), without threading
