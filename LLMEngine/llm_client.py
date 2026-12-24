@@ -44,6 +44,8 @@ from GlobalHelpers.logger import configure_logging, get_logger
 from GlobalHelpers.config import settings
 
 import LLMEngine.history_manager as history_manager
+import MemoryManagement.shortterm_memory.scratchpad as scratchpad_state
+from LLMEngine.agent_loop import run_agent_loop, MAX_TOOL_ITERATIONS_PER_TASK
 import LLMEngine.tool_schema as tool_schema
 import LLMEngine.extraction_worker as extraction_worker
 import LLMEngine.chunk_summary_worker as chunk_summary_worker
@@ -101,7 +103,11 @@ CHUNK_INTERVAL_TURNS = 5
 _current_chunk_turns: list[tuple[str, str]] = []
 
 
-def request_completion(request_messages: list[dict], use_tools: bool = True) -> dict:
+def request_completion(
+    request_messages: list[dict],
+    use_tools: bool = True,
+    allowed_tool_names: set[str] | frozenset[str] | None = None,
+) -> dict:
     """
     Returns a dict with:
         text            str   — content field from the model (may be empty)
@@ -128,6 +134,9 @@ def request_completion(request_messages: list[dict], use_tools: bool = True) -> 
         "max_tokens":  MAX_RESPONSE_TOKENS,
     }
     if use_tools:
+        available_tools = registry.list_tools()
+        if allowed_tool_names is not None:
+            available_tools = [tool for tool in available_tools if tool.name in allowed_tool_names]
         payload["tools"] = [
             {
                 "type": "function",
@@ -137,7 +146,7 @@ def request_completion(request_messages: list[dict], use_tools: bool = True) -> 
                     "parameters":  tool_schema.build_tool_schema(tool.parameters, tool.func),
                 }
             }
-            for tool in registry.list_tools()
+            for tool in available_tools
         ]
 
     response = llm_request_lock.post_completion(payload, timeout=180)
@@ -171,7 +180,7 @@ def request_completion(request_messages: list[dict], use_tools: bool = True) -> 
     }
 
 
-def ask_llm(query: str) -> str | None:
+def ask_llm(query: str, progress_callback=None) -> str | None:
     # CHANGED: the system message is now set ONCE to the literal
     # SYSTEM_PROMPT constant and never touched again for the rest of the
     # session — previously it was rebuilt every turn with per-query
@@ -194,95 +203,41 @@ def ask_llm(query: str) -> str | None:
     user_message = {"role": "user", "content": user_turn_content}
 
     try:
-        # Keep history unchanged until the first completion succeeds.
+        # The task loop owns the iteration policy. This callback records progress
+        # in scratchpad/logs and forwards safe status events to the CLI.
+        scratchpad_state.scratchpad.begin_task(query)
+
+        def _record_progress(event):
+            try:
+                scratchpad_state.scratchpad.record_agent_progress(
+                    iteration=event.iteration, status=event.status, action=event.action,
+                    tool_names=event.tool_names, results=event.result_summaries,
+                )
+                log.info(
+                    "Agent task progress: iteration=%d/%d status=%s action=%s tools=%s results=%s",
+                    event.iteration, MAX_TOOL_ITERATIONS_PER_TASK, event.status,
+                    event.action, ", ".join(event.tool_names) or "none",
+                    " | ".join(event.result_summaries)[:1200] or "none",
+                )
+            except Exception:
+                log.exception("Could not record agent progress in scratchpad/logs.")
+            if progress_callback is not None:
+                progress_callback(event)
+
         request_messages = history_manager.get_trimmed_history() + [user_message]
-        result = request_completion(request_messages)
-
-        text          = result["text"]
-        native_calls  = result["native_calls"]
-        finish_reason = result["finish_reason"]
-
-        if not text and not native_calls:
-            log.warning("Empty response from model.")
-            return "I didn't get a response. Please try again."
-
-        # Execute tools and capture what each one actually returned, keyed
-        # by tool_call_id, so the follow-up "give your text reply" turn
-        # can see real results instead of a hardcoded "Done." placeholder.
-        tool_results = tool_executor.execute_tool_calls(
-            text=text,
-            native_tool_calls=native_calls,
+        loop_result = run_agent_loop(
+            initial_messages=request_messages, complete=request_completion,
+            execute_tools=tool_executor.execute_tool_calls,
+            on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
         )
-        parsed_response = strip_tool_call_tags(text) if text else ""
-        tag_results = [
-            value for key, value in tool_results.items() if key.startswith("tag-")
-        ]
-        final_response = parsed_response.strip()
+        parsed_response = loop_result.final_text
 
-        if native_calls:
-            # Preserve the native protocol in history: assistant tool calls,
-            # matching tool results, then a final assistant response.
-            history_manager.append_message(user_message)
-            history_manager.append_message({
-                "role": "assistant", "content": text or None,
-                "tool_calls": native_calls,
-            })
-            for tool_call in native_calls:
-                history_manager.append_message({
-                    "role": "tool",
-                    "tool_call_id": tool_call.get("id", ""),
-                    "content": tool_results.get(tool_call.get("id", ""), "No result returned."),
-                })
+        # Commit only after the bounded loop has a final response.
+        history_manager.append_message(user_message)
+        for message in loop_result.history_messages:
+            history_manager.append_message(message)
 
-            follow_messages = history_manager.get_trimmed_history() + [{
-                "role": "user",
-                "content": "Use the tool results above to answer the user's request.",
-            }]
-            try:
-                follow_result = request_completion(follow_messages, use_tools=False)
-                final_response = strip_tool_call_tags(follow_result["text"] or "").strip()
-            except Exception:
-                log.exception("Tool-result follow-up completion failed.")
-                final_response = ""
-            if not final_response:
-                final_response = parsed_response or "I completed the tool call, but couldn't generate a final response."
-            history_manager.append_message({"role": "assistant", "content": final_response})
-
-        elif tag_results:
-            # Tag calls have no native call IDs. Supply results as user
-            # context for a text-only follow-up, without fabricating tool
-            # role messages in persisted history.
-            result_block = "\n".join(f"- {value}" for value in tag_results)
-            follow_messages = request_messages + [
-                {"role": "assistant", "content": text},
-                {"role": "user", "content": f"Tool results:\n{result_block}\n\nAnswer the user's request using these results."},
-            ]
-            try:
-                follow_result = request_completion(follow_messages, use_tools=False)
-                final_response = strip_tool_call_tags(follow_result["text"] or "").strip()
-            except Exception:
-                log.exception("Tag-tool-result follow-up completion failed.")
-                final_response = ""
-            if not final_response:
-                final_response = parsed_response or "I completed the tool call, but couldn't generate a final response."
-            history_manager.append_message(user_message)
-            history_manager.append_message({"role": "assistant", "content": final_response})
-
-        else:
-            if not final_response:
-                final_response = "I didn't get a response. Please try again."
-            history_manager.append_message(user_message)
-            history_manager.append_message({"role": "assistant", "content": final_response})
-
-        parsed_response = final_response
-
-        # Build a summary of any native tool calls so memory extraction
-        # still has assistant context even when text == "".
-        tool_summary = ""
-        if native_calls:
-            tool_summary = " ".join(
-                f"[Called {tc['function']['name']}]" for tc in native_calls
-            )
+        tool_summary = " ".join(f"[Called {name}]" for name in loop_result.tool_names)
         full_assistant_activity = f"{parsed_response} {tool_summary}".strip()
 
         extraction_worker.queue_turn(query, full_assistant_activity)

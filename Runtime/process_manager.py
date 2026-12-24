@@ -131,6 +131,7 @@ class ProcessManager:
             return
 
         command = [
+
             self.llama_cli_path,
 
             # MODEL

@@ -42,12 +42,61 @@ class Scratchpad:
             "execution": {
                 "active_tool": "",
                 "retry_count": 0,
-                "last_error": None
+                "last_error": None,
+                "agent_iteration": 0,
+                "task_status": "idle",
             },
             "reflection": {
                 "seven_notes": ""
             },
             "tool_outputs": {}
+        }
+
+    # Agent-loop task lifecycle. These methods keep per-task plan/progress
+    # separate from the session summary and memory-update history above.
+    def begin_task(self, goal):
+        self.state["planning"].update({
+            "current_goal": goal,
+            "subtasks": [],
+            "completed_subtasks": [],
+            "current_step": "Plan the task",
+            "next_action": "Write an ordered plan to the scratchpad before acting",
+        })
+        self.state["execution"].update({
+            "active_tool": "",
+            "retry_count": 0,
+            "last_error": None,
+            "agent_iteration": 0,
+            "task_status": "planning",
+        })
+        self.state["tool_outputs"].clear()
+
+    def record_agent_progress(self, iteration, status, action="", tool_names=(), results=()):
+        # Retain the complete bounded task trace, not just its latest status,
+        # so finalization does not erase the evidence from earlier iterations.
+        previous = self.state["tool_outputs"].get("agent_loop", {})
+        events = list(previous.get("events", [])) if isinstance(previous, dict) else []
+        events.append({
+            "iteration": iteration,
+            "status": status,
+            "action": action,
+            "tools": list(tool_names),
+            "results": [str(result)[:500] for result in results],
+        })
+        events = events[-16:]
+
+        self.state["execution"]["agent_iteration"] = iteration
+        self.state["execution"]["task_status"] = status
+        self.state["execution"]["active_tool"] = ", ".join(tool_names)
+        self.state["planning"]["current_step"] = action
+        self.state["planning"]["next_action"] = action
+        self.state["tool_outputs"]["agent_loop"] = {
+            "iteration": iteration,
+            "status": status,
+            "action": action,
+            "tools": list(tool_names),
+            "results": [str(result)[:500] for result in results],
+            "events": events,
         }
 
     # Planning methods

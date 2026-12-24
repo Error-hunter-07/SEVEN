@@ -1,0 +1,206 @@
+"""Bounded tool loop for one user task.
+
+This module owns decide -> execute -> inspect orchestration. The chat client
+supplies model/tool callbacks, while history, scratchpad, logging, and CLI
+presentation remain owned by their existing layers. At most five tool
+batches execute per task; the final text-only call after the fifth batch can
+summarize results but cannot request more tools.
+"""
+
+from dataclasses import dataclass, field
+from typing import Callable
+
+from ToolCalling.parser import parse_tool_calls
+from LLMEngine.response_parser import strip_tool_call_tags
+
+MAX_TOOL_ITERATIONS_PER_TASK = 5
+PLANNING_TOOL_NAMES = frozenset({"update_scratchpad_state"})
+
+
+@dataclass(frozen=True)
+class AgentProgress:
+    iteration: int
+    status: str
+    action: str = ""
+    tool_names: tuple[str, ...] = ()
+    result_summaries: tuple[str, ...] = ()
+
+
+@dataclass
+class AgentLoopResult:
+    final_text: str
+    history_messages: list[dict] = field(default_factory=list)
+    tool_iterations: int = 0
+    iteration_limit_reached: bool = False
+    tool_names: list[str] = field(default_factory=list)
+
+
+def run_agent_loop(
+    initial_messages: list[dict],
+    complete: Callable,
+    execute_tools: Callable,
+    on_progress: Callable | None = None,
+    max_iterations: int = MAX_TOOL_ITERATIONS_PER_TASK,
+) -> AgentLoopResult:
+    """Run a task until the model stops requesting tools or the cap is hit.
+
+    ``complete(messages, use_tools=...)`` and ``execute_tools(text, calls)``
+    are injected so this orchestration can be tested without a live model or
+    database. ``history_messages`` contains only messages to append after the
+    initial user message already present in ``initial_messages``.
+    """
+    if max_iterations < 1:
+        raise ValueError("max_iterations must be at least 1")
+
+    working_messages = list(initial_messages)
+    history_messages: list[dict] = []
+    tool_iterations = 0
+    executed_tool_names: list[str] = []
+
+    def notify(event: AgentProgress) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(event)
+        except Exception:
+            # Progress reporting is observational; a logger/CLI callback
+            # must never abort a user's task or prevent tool results saving.
+            pass
+
+    notify(AgentProgress(0, "planning", "Planning task"))
+
+    for iteration in range(1, max_iterations + 1):
+        # The first decision is a planning-only phase: the model can write a
+        # structured scratchpad plan but cannot execute task tools yet.
+        planning_phase = iteration == 1
+        response = complete(
+            working_messages,
+            use_tools=True,
+            allowed_tool_names=PLANNING_TOOL_NAMES if planning_phase else None,
+        )
+        text = response.get("text") or ""
+        native_calls = response.get("native_calls") or []
+        tag_calls = parse_tool_calls(text) if text else []
+
+        if not native_calls and not tag_calls:
+            final_text = strip_tool_call_tags(text or "").strip()
+            if not final_text:
+                final_text = "I couldn't determine a completed response for this task."
+            assistant_message = {"role": "assistant", "content": final_text}
+            history_messages.append(assistant_message)
+            notify(AgentProgress(tool_iterations, "complete", "Task finished"))
+            return AgentLoopResult(
+                final_text, history_messages, tool_iterations,
+                tool_names=executed_tool_names,
+            )
+
+        tool_iterations = iteration
+        tool_names = [
+            str(call.get("function", {}).get("name", "unknown tool"))
+            for call in native_calls
+        ]
+        tool_names.extend(str(call.get("tool", "unknown tool")) for call in tag_calls)
+        executed_tool_names.extend(tool_names)
+        notify(AgentProgress(iteration, "executing", "Executing planned tools", tuple(tool_names)))
+
+        tool_results = execute_tools(
+            text=text,
+            native_tool_calls=native_calls,
+            allowed_tool_names=PLANNING_TOOL_NAMES if planning_phase else None,
+        )
+        tag_results = [
+            value for key, value in tool_results.items()
+            if key.startswith("tag-")
+        ]
+        native_results = {
+            key: value for key, value in tool_results.items()
+            if not key.startswith("tag-")
+        }
+
+        if native_calls:
+            assistant_call = {
+                "role": "assistant",
+                "content": text or None,
+                "tool_calls": native_calls,
+            }
+            history_messages.append(assistant_call)
+            working_messages.append(assistant_call)
+            for call in native_calls:
+                call_id = call.get("id", "")
+                tool_message = {
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "content": native_results.get(call_id, "No result returned."),
+                }
+                history_messages.append(tool_message)
+                working_messages.append(tool_message)
+        else:
+            assistant_call = {"role": "assistant", "content": text}
+            history_messages.append(assistant_call)
+            working_messages.append(assistant_call)
+
+        if tag_results:
+            result_context = "Tool results:\n" + "\n".join(
+                f"- {str(value)[:2000]}" for value in tag_results
+            )
+            result_message = {"role": "user", "content": result_context}
+            history_messages.append(result_message)
+            working_messages.append(result_message)
+
+        # Re-state the decision point after each execution batch. This is an
+        # ephemeral prompt instruction; canonical assistant/tool history is
+        # preserved without adding agent-control text to the saved transcript.
+        working_messages.append({
+            "role": "user",
+            "content": (
+                f"Iteration {iteration}/{max_iterations} results are above. "
+                "Compare them with the scratchpad plan, update progress only "
+                "when supported by evidence, then either answer if the goal is "
+                "met or choose the next planned action."
+            ),
+        })
+
+        result_summaries = tuple(
+            f"{name}: {str(value)[:300]}"
+            for name, value in tool_results.items()
+        )
+        notify(AgentProgress(
+            iteration, "reviewing", "Inspecting tool results",
+            tuple(tool_names), result_summaries,
+        ))
+
+        if iteration == max_iterations:
+            # This final request only synthesizes the evidence. Tools are
+            # disabled so the configured task limit cannot be exceeded.
+            final_request = working_messages + [{
+                "role": "user",
+                "content": (
+                    f"The task has reached its limit of {max_iterations} tool iterations. "
+                    "Do not request or simulate more tools. Give a concise status based "
+                    "only on the recorded results, separating verified completed work "
+                    "from anything unresolved."
+                ),
+            }]
+            try:
+                final_result = complete(final_request, use_tools=False)
+                final_text = strip_tool_call_tags(final_result.get("text") or "").strip()
+            except Exception:
+                final_text = ""
+            if not final_text:
+                final_text = (
+                    f"I reached the limit of {max_iterations} tool iterations. "
+                    "The recorded tool results are available, but I couldn't verify "
+                    "that the full task is complete."
+                )
+            history_messages.append({"role": "assistant", "content": final_text})
+            notify(AgentProgress(
+                iteration, "iteration_limit", "Summarizing verified progress",
+                tuple(tool_names), result_summaries,
+            ))
+            return AgentLoopResult(
+                final_text, history_messages, tool_iterations, True,
+                executed_tool_names,
+            )
+
+    # The loop always returns from the completion or limit branches above.
+    raise RuntimeError("Agent loop exited without a result")

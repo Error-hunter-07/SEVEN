@@ -8,9 +8,9 @@ Executes tool calls emitted by the LLM. Handles two sources of tool calls:
   2. Native API-style (OpenAI function calling format) — returned as a
      structured list in the response. These take priority.
 
-For native calls, returns {tool_call_id: result_string} so the caller can
-feed real tool output back to the model. For tag-based calls, results are
-logged but not returned (the model doesn't expect them back).
+For native calls, returns {tool_call_id: result_string}. For tag-based calls,
+returns results under tag-N keys so the bounded loop can pass them to the
+next model decision without inventing native tool-call IDs.
 
 All tool results are truncated to 2000 chars to prevent prompt overflow.
 """
@@ -22,7 +22,11 @@ from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
 
-def execute_tool_calls(text: str = "", native_tool_calls: list = None) -> dict:
+def execute_tool_calls(
+    text: str = "",
+    native_tool_calls: list = None,
+    allowed_tool_names: set[str] | frozenset[str] | None = None,
+) -> dict:
     """Returns {tool_call_id: result_string} for native calls, so callers
     can feed real tool output back to the model instead of a placeholder."""
     results = {}
@@ -48,9 +52,15 @@ def execute_tool_calls(text: str = "", native_tool_calls: list = None) -> dict:
         })
 
     for index, call in enumerate(tag_calls):
-        results[f"tag-{index}"] = _run_call(call)
+        if allowed_tool_names is not None and call.get("tool") not in allowed_tool_names:
+            results[f"tag-{index}"] = f"Tool {call.get('tool')} is unavailable during planning."
+        else:
+            results[f"tag-{index}"] = _run_call(call)
     for call in api_calls:
-        result_str = _run_call(call)
+        if allowed_tool_names is not None and call.get("tool") not in allowed_tool_names:
+            result_str = f"Tool {call.get('tool')} is unavailable during planning."
+        else:
+            result_str = _run_call(call)
         if call.get("call_id"):
             results[call["call_id"]] = result_str
 

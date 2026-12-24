@@ -23,8 +23,24 @@ import LLMEngine.extraction_worker as extraction_worker
 import Runtime.background_process as background_process
 from SessionManager.session_lifecycle import on_session_end
 from GlobalHelpers.logger import get_logger
+from LLMEngine.agent_loop import MAX_TOOL_ITERATIONS_PER_TASK
 
 log = get_logger(__name__)
+
+
+def _show_agent_progress(event) -> None:
+    """Show concise task status without printing private model reasoning."""
+    if event.status == "planning":
+        print(f"\n[Agent] Planning task (maximum {MAX_TOOL_ITERATIONS_PER_TASK} iterations).", flush=True)
+    elif event.status == "executing":
+        tools = ", ".join(event.tool_names) or "planned step"
+        print(f"[Agent] Iteration {event.iteration}/{MAX_TOOL_ITERATIONS_PER_TASK}: {tools}", flush=True)
+    elif event.status == "reviewing":
+        print(f"[Agent] Iteration {event.iteration}/{MAX_TOOL_ITERATIONS_PER_TASK}: checking tool results", flush=True)
+    elif event.status == "complete":
+        print(f"[Agent] Task finished after {event.iteration} tool iteration(s).", flush=True)
+    elif event.status == "iteration_limit":
+        print("[Agent] Iteration limit reached; summarizing verified progress.", flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -126,7 +142,7 @@ def run() -> None:
                 continue
 
             # ── normal turn ───────────────────────────────────────────
-            answer = ask_llm(user_query)
+            answer = ask_llm(user_query, progress_callback=_show_agent_progress)
 
             print("\nAssistant:")
             print(answer)

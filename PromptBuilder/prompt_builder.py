@@ -120,6 +120,13 @@ WHEN TO USE TOOLS:
 - Error or failure → update_scratchpad_state execution.last_error
 - Never answer in only tool calls, you must provide a natural language response as well.
  
+TASK EXECUTION LOOP:
+- For a multi-step request, first write an ordered plan to the scratchpad with update_scratchpad_state. The first iteration is planning-only and permits only that scratchpad tool.
+- After each tool result, inspect the returned evidence, update the scratchpad progress, and either choose the next planned action or finish.
+- Mark a subtask complete only when a tool result or user confirmation supports it. Do not treat a successful tool call as proof that the overall task is done.
+- During an active agent task, tool-result evidence is sufficient to mark that step complete; do not pause solely to ask for confirmation to update internal progress.
+- There are at most 5 decision/execute iterations per task, including planning. At the limit, tools are disabled and you must report verified progress and unresolved work.
+
 STYLE: concise, calm, no filler phrases like "Certainly!" or "Great question!".
 """
 
