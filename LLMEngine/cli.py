@@ -18,7 +18,7 @@ COMMANDS:
   /sleep status  — show how many sessions are pending in the queue.
 """
 
-from LLMEngine.llm_client import ask_llm, process_manager, flush_pending_chunk
+from LLMEngine.llm_client import ask_llm, resume_turn, process_manager, flush_pending_chunk
 import LLMEngine.workers.extraction_worker as extraction_worker
 import LLMEngine.workers.reflection_worker as reflection_worker
 import Runtime.background_process as background_process
@@ -128,6 +128,10 @@ def run() -> None:
             stripped = user_query.strip()
 
             # ── /stop ─────────────────────────────────────────────────
+            if stripped.split(maxsplit=1)[:1] == ["/resume"]:
+                print(resume_turn(stripped[7:].strip() or None))
+                continue
+
             if stripped.lower() == "/stop":
                 extraction_worker.flush_and_wait(timeout=120)
                 flush_pending_chunk(timeout=120)

@@ -16,6 +16,7 @@ All tool results are truncated to 2000 chars to prevent prompt overflow.
 """
 
 import json
+from . import mutations
 from .results import ToolResult, failure
 from .parser import parse_tool_calls
 from .register import registry
@@ -27,6 +28,7 @@ def execute_tool_calls(
     text: str = "",
     native_tool_calls: list = None,
     allowed_tool_names: set[str] | frozenset[str] | None = None,
+    turn_id=None,
 ) -> dict:
     """Returns {tool_call_id: result_string} for native calls, so callers
     can feed real tool output back to the model instead of a placeholder."""
@@ -48,7 +50,10 @@ def execute_tool_calls(
         except (TypeError, ValueError):
             return failure("INVALID_ARGUMENTS", "Invalid tool arguments.").encode()
         if key not in seen:
-            seen[key] = _run_call(call)
+            if turn_id and call.get("tool") in {mutations.WORKING, mutations.SEMANTIC}:
+                seen[key] = mutations.execute(turn_id, call, _invoke)
+            else:
+                seen[key] = _run_call(call)
         return seen[key]
 
     api_calls = []

@@ -138,7 +138,8 @@ class SemanticMemory:
             # else: contradicts or mismatch — fall through to "New memory" below
 
         # New memory
-        mem_id = VectorDBClient.new_id()
+        from .write_identity import execution_id
+        mem_id = execution_id.get() or VectorDBClient.new_id()
         now    = VectorDBClient.now_iso()
         success = self._db.add(
             id=mem_id,

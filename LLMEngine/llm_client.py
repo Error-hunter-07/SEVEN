@@ -194,6 +194,17 @@ def request_completion(
 
 
 def ask_llm(query: str, progress_callback=None) -> str | None:
+    from LLMEngine import turn_recovery
+    return turn_recovery.run(process_manager.session_id, query, progress_callback,
+                             _run_turn, tool_executor.execute_tool_calls)
+
+
+def resume_turn(turn_id=None):
+    from LLMEngine import turn_recovery
+    return turn_recovery.resume_turn(turn_id, request_completion, history_manager)
+
+
+def _run_turn(query, progress_callback, execute_tools):
     # CHANGED: the system message is now set ONCE to the literal
     # SYSTEM_PROMPT constant and never touched again for the rest of the
     # session — previously it was rebuilt every turn with per-query
@@ -212,109 +223,95 @@ def ask_llm(query: str, progress_callback=None) -> str | None:
     dynamic_context = prompt_builder.build_dynamic_context(query)
     user_message = {"role": "user", "content": query}
 
-    try:
-        # The task loop owns the iteration policy. This callback records progress
-        # in scratchpad/logs and forwards safe status events to the CLI.
-        scratchpad_state.scratchpad.begin_task(query)
+    # The task loop owns the iteration policy. This callback records progress
+    # in scratchpad/logs and forwards safe status events to the CLI.
+    scratchpad_state.scratchpad.begin_task(query)
 
-        def _record_progress(event):
-            try:
-                scratchpad_state.scratchpad.record_agent_progress(
-                    iteration=event.iteration, status=event.status, action=event.action,
-                    tool_names=event.tool_names, results=event.result_summaries,
-                )
-                log.info(
-                    "Agent task progress: iteration=%d/%d status=%s action=%s tools=%s results=%s",
-                    event.iteration, MAX_TOOL_ITERATIONS_PER_TASK, event.status,
-                    event.action, ", ".join(event.tool_names) or "none",
-                    " | ".join(event.result_summaries)[:1200] or "none",
-                )
-            except Exception:
-                log.exception("Could not record agent progress in scratchpad/logs.")
-            if progress_callback is not None:
-                progress_callback(event)
-
-        request_messages = history_manager.get_trimmed_history() + [user_message]
-
-        def complete(messages, **kwargs):
-            return request_completion(messages, memory_context=dynamic_context,
-                                      current_index=len(request_messages) - 1, **kwargs)
-
-        loop_result = run_agent_loop(
-            initial_messages=request_messages, complete=complete,
-            execute_tools=tool_executor.execute_tool_calls,
-            on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
-        )
-        parsed_response = loop_result.final_text
-
-        # Commit only after the bounded loop has a final response.
-        history_manager.append_message(user_message)
-        for message in loop_result.history_messages:
-            history_manager.append_message(message)
-
-        tool_summary = " ".join(f"[Called {name}]" for name in loop_result.tool_names)
-        full_assistant_activity = f"{parsed_response} {tool_summary}".strip()
-
-        if not active_sessions_db_client.heartbeat(process_manager.session_id, (query, parsed_response)):
-            log.error("Could not persist completed turn")
-        extraction_worker.queue_turn(process_manager.session_id, query, full_assistant_activity)
-
-        # Rolling episodic chunk summarization: accumulate this turn,
-        # and every CHUNK_INTERVAL_TURNS turns hand the accumulated
-        # slice off to the background chunk summarizer, then reset for
-        # the next window. Enqueuing is non-blocking — the actual LLM
-        # call happens on chunk_summary_worker's own thread, guarded by
-        # the same shared llm_request_lock request_completion() uses, so
-        # it never competes with this turn or the extraction worker for
-        # the server's single slot in an unbounded way.
-        _current_chunk_turns.append((query, full_assistant_activity))
+    def _record_progress(event):
         try:
-            turn_count = active_sessions_db_client.get_turn_count(process_manager.session_id)
-            if turn_count > 0 and turn_count % CHUNK_INTERVAL_TURNS == 0 and _current_chunk_turns:
-                chunk_summary_worker.queue_chunk(
-                    process_manager.session_id, list(_current_chunk_turns),
-                    reflect=True, goal=scratchpad_state.scratchpad.get_current_goal(),
-                    last_error=scratchpad_state.scratchpad.get_last_error(),
-                    turn_count=turn_count,
-                )
-                _current_chunk_turns.clear()
-        except Exception:
-            log.exception("Failed to queue rolling chunk summary (non-fatal).")
-
-        # Crash backup: overwrite the full conversation snapshot every
-        # turn. Cheap at the sizes this app deals with, and the
-        # last-resort recovery source for whatever hasn't been
-        # chunk-summarized yet (e.g. a crash within the first 5 turns,
-        # before the first chunk fires) — see
-        # SessionManager/session_lifecycle.py's crash-recovery path.
-        try:
-            active_sessions_db_client.save_full_conversation(
-                process_manager.session_id, history_manager.get_full_history()
+            scratchpad_state.scratchpad.record_agent_progress(
+                iteration=event.iteration, status=event.status, action=event.action,
+                tool_names=event.tool_names, results=event.result_summaries,
+            )
+            log.info(
+                "Agent task progress: iteration=%d/%d status=%s action=%s tools=%s results=%s",
+                event.iteration, MAX_TOOL_ITERATIONS_PER_TASK, event.status,
+                event.action, ", ".join(event.tool_names) or "none",
+                " | ".join(event.result_summaries)[:1200] or "none",
             )
         except Exception:
-            log.exception("Failed to save full_conversation backup (non-fatal).")
+            log.exception("Could not record agent progress in scratchpad/logs.")
+        if progress_callback is not None:
+            progress_callback(event)
 
-        log.debug(get_scratchpad_memory())
-        # FIX: ANSI terminal formatting is applied HERE ONLY, on the way
-        # out to the caller for printing (LLMEngine/cli.py just prints
-        # this return value). Everything stored above this line —
-        # history_message["content"], _current_chunk_turns,
-        # full_assistant_activity, and the full_conversation backup —
-        # used the plain `parsed_response` and never sees ANSI codes.
-        return format_for_display(parsed_response)
+    request_messages = history_manager.get_trimmed_history() + [user_message]
 
-    except requests.exceptions.ConnectionError:
-        log.error("Could not connect to local LLM server at :8081.")
-        return "I couldn't connect to the local model. Please try again."
-    except requests.exceptions.Timeout:
-        log.error("Model timed out.")
-        return "The local model timed out. Please try again."
-    except requests.exceptions.RequestException as e:
-        log.error("Request failed: %s", e, exc_info=True)
-        return "The local model request failed. Please try again."
+    def complete(messages, **kwargs):
+        return request_completion(messages, memory_context=dynamic_context,
+                                  current_index=len(request_messages) - 1, **kwargs)
+
+    loop_result = run_agent_loop(
+        initial_messages=request_messages, complete=complete,
+        execute_tools=execute_tools,
+        on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
+    )
+    parsed_response = loop_result.final_text
+
+    # Commit only after the bounded loop has a final response.
+    history_manager.append_message(user_message)
+    for message in loop_result.history_messages:
+        history_manager.append_message(message)
+
+    tool_summary = " ".join(f"[Called {name}]" for name in loop_result.tool_names)
+    full_assistant_activity = f"{parsed_response} {tool_summary}".strip()
+
+    if not active_sessions_db_client.heartbeat(process_manager.session_id, (query, parsed_response)):
+        log.error("Could not persist completed turn")
+    extraction_worker.queue_turn(process_manager.session_id, query, full_assistant_activity)
+
+    # Rolling episodic chunk summarization: accumulate this turn,
+    # and every CHUNK_INTERVAL_TURNS turns hand the accumulated
+    # slice off to the background chunk summarizer, then reset for
+    # the next window. Enqueuing is non-blocking — the actual LLM
+    # call happens on chunk_summary_worker's own thread, guarded by
+    # the same shared llm_request_lock request_completion() uses, so
+    # it never competes with this turn or the extraction worker for
+    # the server's single slot in an unbounded way.
+    _current_chunk_turns.append((query, full_assistant_activity))
+    try:
+        turn_count = active_sessions_db_client.get_turn_count(process_manager.session_id)
+        if turn_count > 0 and turn_count % CHUNK_INTERVAL_TURNS == 0 and _current_chunk_turns:
+            chunk_summary_worker.queue_chunk(
+                process_manager.session_id, list(_current_chunk_turns),
+                reflect=True, goal=scratchpad_state.scratchpad.get_current_goal(),
+                last_error=scratchpad_state.scratchpad.get_last_error(),
+                turn_count=turn_count,
+            )
+            _current_chunk_turns.clear()
     except Exception:
-        log.exception("Unexpected error during ask_llm")
-        return "Something went wrong while generating a response. Please try again."
+        log.exception("Failed to queue rolling chunk summary (non-fatal).")
+
+    # Crash backup: overwrite the full conversation snapshot every
+    # turn. Cheap at the sizes this app deals with, and the
+    # last-resort recovery source for whatever hasn't been
+    # chunk-summarized yet (e.g. a crash within the first 5 turns,
+    # before the first chunk fires) — see
+    # SessionManager/session_lifecycle.py's crash-recovery path.
+    try:
+        active_sessions_db_client.save_full_conversation(
+            process_manager.session_id, history_manager.get_full_history()
+        )
+    except Exception:
+        log.exception("Failed to save full_conversation backup (non-fatal).")
+
+    log.debug(get_scratchpad_memory())
+    # FIX: ANSI terminal formatting is applied HERE ONLY, on the way
+    # out to the caller for printing (LLMEngine/cli.py just prints
+    # this return value). Everything stored above this line —
+    # history_message["content"], _current_chunk_turns,
+    # full_assistant_activity, and the full_conversation backup —
+    # used the plain `parsed_response` and never sees ANSI codes.
+    return format_for_display(parsed_response)
 
 
 def flush_pending_chunk(timeout: float = 120.0) -> bool:
