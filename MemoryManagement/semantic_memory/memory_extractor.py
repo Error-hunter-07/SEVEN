@@ -1,5 +1,5 @@
 """
-Called at the END of every assistant turn (inside llm_client.ask_llm).
+Called by the semantic extraction worker for each durable batch.
 Takes the raw user message + assistant reply, calls the local LLM to extract
 1-3 distilled facts, then stores them via SemanticMemory.
 
@@ -50,25 +50,19 @@ If there is nothing worth remembering, respond with an empty array: []
 """
 
 def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
-    """
-    Same as extract_and_store, but takes a list of (user_msg, assistant_reply)
-    turns accumulated during a cooldown window and extracts facts from all of
-    them in ONE LLM call instead of dropping them.
-    """
+    """Extract facts from an ordered batch in one model request."""
     turns = [t for t in turns if t[0] or t[1]]
     if not turns:
         return
 
-    # Concatenate turns into one conversation snippet, in order
-    conversation_snippet = "\n".join(
-        f"User: {u}\nAssistant: {_strip_tool_calls(a)}"
-        for u, a in turns
-    )
-
-    # Guard against unbounded prompt growth 
-    MAX_SNIPPET_CHARS = 6000
-    if len(conversation_snippet) > MAX_SNIPPET_CHARS:
-        conversation_snippet = conversation_snippet[-MAX_SNIPPET_CHARS:]
+    # Share the prompt budget so a long final reply cannot erase earlier turns.
+    snippets = [f"User: {u}\nAssistant: {_strip_tool_calls(a)}" for u, a in turns]
+    remaining = 6000 - (len(snippets) - 1)
+    for count, index in enumerate(sorted(range(len(snippets)), key=lambda i: len(snippets[i]))):
+        limit = remaining // (len(snippets) - count)
+        snippets[index] = snippets[index][:limit]
+        remaining -= len(snippets[index])
+    conversation_snippet = "\n".join(snippets)
 
     # CHANGED: Durable jobs must distinguish an empty result from a failed
     # request so the queue can retry the latter after a restart.

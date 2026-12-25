@@ -317,7 +317,7 @@ Negation detection prevents merging "User likes Python" with "User dislikes Pyth
 ### Write path
 
 ```
-Automatic extraction (every turn):
+Automatic extraction (every five turns or a partial batch at shutdown or restart):
   extraction_worker → memory_extractor.extract_and_store_batch()
     → LLM call extracts 1-3 facts
     → semantic_memory.store() (with deduplication)
@@ -584,11 +584,10 @@ Clean session end:
 
 ### Extraction Worker (`LLMEngine/workers/extraction_worker.py`)
 
-Batches conversation turns and flushes to semantic memory extraction. Queue + daemon thread with contextvars propagation.
-
-- `MIN_EXTRACTION_INTERVAL = 30.0s` — minimum time between batch flushes
-- `MAX_BATCH_WAIT = 90.0s` — maximum time before forced flush
-- `flush_and_wait()` for orderly shutdown before LLM server stops
+Each turn is committed to the session's collecting row in SQLite `durable_jobs`.
+The fifth turn changes the row to pending. The worker extracts facts from the
+whole batch in one model request. Retries reuse the same inputs. Shutdown and
+startup release partial batches, including those left behind by a crash.
 
 ### Chunk Summary Worker (`LLMEngine/workers/chunk_summary_worker.py`)
 

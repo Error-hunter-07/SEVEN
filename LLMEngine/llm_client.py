@@ -255,7 +255,7 @@ def ask_llm(query: str, progress_callback=None) -> str | None:
         tool_summary = " ".join(f"[Called {name}]" for name in loop_result.tool_names)
         full_assistant_activity = f"{parsed_response} {tool_summary}".strip()
 
-        extraction_worker.queue_turn(query, full_assistant_activity)
+        extraction_worker.queue_turn(process_manager.session_id, query, full_assistant_activity)
 
         # Durable turn counter for episodic memory — see
         # Database/active_sessions_db_client.py. Written to SQLite (WAL

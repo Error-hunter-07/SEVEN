@@ -18,6 +18,39 @@ def enqueue_job(kind, payload, job_id=None):
     return job_id
 
 
+def append_extraction_turn(session_id, turn):
+    """Serialize appends with claims. Only collecting rows may change inputs."""
+    with local_db.atomic_transaction() as conn:
+        row = conn.execute("""
+            SELECT id, payload FROM durable_jobs
+            WHERE kind='extraction' AND state='collecting'
+              AND json_extract(payload, '$.session_id')=?
+        """, (session_id,)).fetchone()
+        now = time.time()
+        if not row:
+            conn.execute("""
+                INSERT INTO durable_jobs(id, kind, payload, state, available, created)
+                VALUES (?, 'extraction', ?, 'collecting', ?, ?)
+            """, (uuid.uuid4().hex, json.dumps({"session_id": session_id, "turns": [turn]}),
+                  now, now))
+            return False
+
+        payload = json.loads(row["payload"])
+        payload["turns"].append(turn)
+        ready = len(payload["turns"]) >= 5
+        conn.execute("UPDATE durable_jobs SET payload=?, state=? WHERE id=?",
+                     (json.dumps(payload), "pending" if ready else "collecting", row["id"]))
+        return ready
+
+
+def release_partial_extractions():
+    """Seal short batches at process startup and shutdown."""
+    conn = local_db.get_connection()
+    with conn:
+        conn.execute("""UPDATE durable_jobs SET state='pending'
+                        WHERE kind='extraction' AND state='collecting'""")
+
+
 def claim_job(kind, owner, lease_seconds):
     conn = local_db.get_connection()
     now = time.time()

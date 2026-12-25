@@ -14,9 +14,13 @@ _LEASE_SECONDS = 120
 
 def enqueue(kind, payload, job_id=None):
     job_id = jobs.enqueue_job(kind, payload, job_id)
+    notify_workers()
+    return job_id
+
+
+def notify_workers():
     with _wake:
         _wake.notify_all()
-    return job_id
 
 
 def _renew(job_id, owner, stopped):
