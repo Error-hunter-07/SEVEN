@@ -71,17 +71,7 @@ def get_all_working_memory_current_session():
 def update_working_memory(memory_id, key=None, value=None, priority=None,
                            relevance=None, expires_at=None, source=None, tags=None):
     if not memory_id:
-        log.warning("update_working_memory called with no memory_id — inserting instead.")
-        result = insert_working_memory(
-            memory_type="working_memory", key=key, value=value,
-            priority=priority or 0.5, relevance=relevance or 0.5,
-            source=source, tags=tags,
-        )
-        scratchpad_tool.add_scratchpad_tool_output(
-            "update_working_memory",
-            f"No memory_id given — inserted new entry instead, id={result}"
-        )
-        return result
+        raise ValueError("An update requires a memory_id.")
 
     success = working_memory_db_client.update_working_memory(
         memory_id, key, value, priority, relevance, expires_at, source, tags
@@ -94,29 +84,24 @@ def update_working_memory(memory_id, key=None, value=None, priority=None,
     return success
 
 def add_scratchpad_memory_update_flat(memory_type, key=None, value=None,
-                                       priority=0.5, relevance=0.5,
+                                       priority=None, relevance=None,
                                        source=None, tags=None,
                                        memory_id=None, update=False):
-    if memory_type == "working_memory" and not update:
-        insert_working_memory(
-            memory_type=memory_type,
-            key=key,
-            value=value,
-            priority=priority,
-            relevance=relevance,
-            source=source,
-            tags=tags.split(",") if isinstance(tags, str) else tags
-        )
-    elif memory_type == "working_memory" and update:
-        update_working_memory(
-            memory_id=memory_id,
-            key=key,
-            value=value,
-            priority=priority,
-            relevance=relevance,
-            source=source,
-            tags=tags.split(",") if isinstance(tags, str) else tags
-        )
+    from ToolCalling.results import failure
+    if memory_type != "working_memory" or not isinstance(update, bool):
+        raise ValueError("Expected working_memory and a boolean update flag.")
+    tags = tags.split(",") if isinstance(tags, str) else tags
+    if update:
+        if not update_working_memory(memory_id, key, value, priority, relevance,
+                                     source=source, tags=tags):
+            return failure("UPDATE_FAILED", "No working memory update was confirmed.")
+        result = memory_id
+    else:
+        result = insert_working_memory(memory_type, key, value,
+                                       0.5 if priority is None else priority,
+                                       0.5 if relevance is None else relevance, source, tags)
+        if not result:
+            return failure("INSERT_FAILED", "Working memory insert failed.", True)
 
     import MemoryManagement.shortterm_memory.scratchpad as scratchpad_module
     scratchpad_module.scratchpad.add_memory_update(memory_type, str(value), update)
@@ -124,6 +109,7 @@ def add_scratchpad_memory_update_flat(memory_type, key=None, value=None,
         "add_scratchpad_memory_update",
         f"Memory {'update' if update else 'insert'} completed for type='{memory_type}' key='{key}'"
     )
+    return result
 
 
 def add_scratchpad_memory_update(memory_type, data, update=False):

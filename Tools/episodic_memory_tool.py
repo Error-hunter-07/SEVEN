@@ -113,6 +113,8 @@ def search_episodic_memory(query: str, k: int = 3) -> str:
         A formatted string of matched episodes with their linked facts,
         or a 'no results' message.
     """
+    if episodic_memory_store._get_db() is None:
+        raise RuntimeError("Episodic memory unavailable")
     output = search_and_compile_episodic_context(query, k=k)
     if not output:
         output = "No relevant past sessions found."
@@ -147,6 +149,8 @@ def browse_episodic_memory(
         A formatted string of matched episodes with their linked facts,
         or a 'no results' message.
     """
+    if episodic_memory_store._get_db() is None:
+        raise RuntimeError("Episodic memory unavailable")
     try:
         episodes = episodic_memory_store.get_episodes_filtered(
             mode=mode, query=query, limit=limit, session_id=session_id, within_days=within_days,

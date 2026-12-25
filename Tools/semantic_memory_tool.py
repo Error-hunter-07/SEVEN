@@ -61,6 +61,8 @@ def search_semantic_memory(query: str, k: int = 5) -> str:
 
     # FIX 1: pass update_access=True here — this is an explicit LLM search,
     # so bumping access_count is appropriate and intentional.
+    if semantic_memory._db is None:
+        raise RuntimeError("Semantic memory unavailable")
     results = semantic_memory.retrieve(query=query, k=k, update_access=True)
 
     if not results:
