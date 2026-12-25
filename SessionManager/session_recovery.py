@@ -1,6 +1,6 @@
 """Recover interrupted sessions from their persisted snapshots."""
 
-from SessionManager import session_finalization
+from SessionManager import session_finalization, turn_coverage
 from datetime import datetime, timezone
 
 import Database.active_sessions_db_client as active_sessions_db_client
@@ -83,10 +83,16 @@ def finalize_crashed_session(stale_row: dict) -> None:
         return
     turn_count = int(stale_row.get("turn_count") or 0)
 
-    chunk_summaries = stale_row.get("chunk_summaries") or []
+    chunk_summaries = turn_coverage.recovered_narrative(stale_row)
     conversation_snippet = ""
+    messages = stale_row.get("full_conversation") or []
     if not chunk_summaries:
-        conversation_snippet = render_conversation_snippet(stale_row.get("full_conversation") or [])
+        conversation_snippet = render_conversation_snippet(messages)
+    elif all(isinstance(c, str) for c in stale_row.get("chunk_summaries") or []) and messages:
+        # Pre-range backups only recorded five-turn summaries.
+        starts = [i for i, m in enumerate(messages) if m.get("role") == "user"]
+        if len(starts) > len(chunk_summaries) * 5:
+            chunk_summaries.append(render_conversation_snippet(messages[starts[len(chunk_summaries)*5]:]))
 
     related_semantic_ids = stale_row.get("related_semantic_memory_ids") or []
 

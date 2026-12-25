@@ -255,16 +255,9 @@ def ask_llm(query: str, progress_callback=None) -> str | None:
         tool_summary = " ".join(f"[Called {name}]" for name in loop_result.tool_names)
         full_assistant_activity = f"{parsed_response} {tool_summary}".strip()
 
+        if not active_sessions_db_client.heartbeat(process_manager.session_id, (query, parsed_response)):
+            log.error("Could not persist completed turn")
         extraction_worker.queue_turn(process_manager.session_id, query, full_assistant_activity)
-
-        # Durable turn counter for episodic memory — see
-        # Database/active_sessions_db_client.py. Written to SQLite (WAL
-        # mode) so it survives a crash even though history_manager's
-        # message list itself is only ever in-memory.
-        try:
-            active_sessions_db_client.heartbeat(process_manager.session_id)
-        except Exception:
-            log.exception("Failed to update active_sessions heartbeat (non-fatal).")
 
         # Rolling episodic chunk summarization: accumulate this turn,
         # and every CHUNK_INTERVAL_TURNS turns hand the accumulated
@@ -328,7 +321,8 @@ def flush_pending_chunk(timeout: float = 120.0) -> bool:
     """Summarize remaining partial turns and wait for chunk persistence."""
     if _current_chunk_turns:
         chunk_summary_worker.queue_chunk(
-            process_manager.session_id, list(_current_chunk_turns)
+            process_manager.session_id, list(_current_chunk_turns),
+            turn_count=active_sessions_db_client.get_turn_count(process_manager.session_id),
         )
         _current_chunk_turns.clear()
     return chunk_summary_worker.flush_and_wait(timeout=timeout)

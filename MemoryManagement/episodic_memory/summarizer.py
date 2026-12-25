@@ -441,7 +441,7 @@ def summarize_crashed(session_id, chunk_summaries=None, full_conversation_snippe
         "summary": (
             f"Session {session_id} ended without a clean shutdown after {turn_count} turn(s). "
             + (
-                "Recovered narrative: " + " ".join(chunk_summaries)[:2000] if has_chunks
+                "Recovered narrative: " + " ".join(chunk_summaries)[-4000:] if has_chunks
                 else (f"Last known state: {full_conversation_snippet[:4000]}" if has_raw else "No recoverable state.")
             )
         ),

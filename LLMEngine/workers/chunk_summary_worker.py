@@ -22,7 +22,8 @@ def _process(payload, job_id):
         if not summary:
             raise RuntimeError("Chunk summary unavailable")
         # The DB client commits the receipt and session update together.
-        durable_jobs_db_client.save_chunk_summary(job_id, payload["session_id"], summary)
+        durable_jobs_db_client.save_chunk_summary(
+            job_id, payload["session_id"], summary, payload["turn_count"], len(payload["turns"]))
     if payload["reflect"]:
         from Database.active_sessions_db_client import get_chunk_summaries
         reflection_worker.queue_reflection_job(
