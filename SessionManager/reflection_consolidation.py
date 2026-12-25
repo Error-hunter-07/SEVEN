@@ -242,7 +242,8 @@ def consolidate_reflections(session_id: str) -> None:
         if not isinstance(value, dict):
             continue
         directive_text = str(value.get("directive") or "").strip()
-        if not directive_text:
+        from MemoryManagement.semantic_memory import promotion
+        if not promotion.eligible(directive_text, "reflection_consolidation", value.get("scope", "session")):
             continue
         confidence = value.get("confidence", 0.5)
         try:

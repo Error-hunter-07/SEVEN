@@ -12,7 +12,7 @@ def test_timeout_and_resume_never_repeat_insert(monkeypatch):
     call = {"id": "native", "function": {"name": "add_scratchpad_memory_update",
             "arguments": {"memory_type": "working_memory", "key": "note", "value": "hello"}}}
 
-    def interrupted(query, progress, execute):
+    def interrupted(query, progress, execute, turn_id):
         result = execute(native_tool_calls=[call])
         assert json.loads(result["native"])["record_id"]
         assert execute(native_tool_calls=[call]) == result

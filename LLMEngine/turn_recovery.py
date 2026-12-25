@@ -15,7 +15,7 @@ def run(session_id, query, progress_callback, run_turn, execute):
         return "Cannot record this turn. No tools were run."
     try:
         answer = run_turn(query, progress_callback,
-                           partial(execute, turn_id=turn_id))
+                           partial(execute, turn_id=turn_id), turn_id)
     except Exception:
         log.exception("Interrupted agent turn %s", turn_id)
         turn_journal.finish(turn_id, "partial")

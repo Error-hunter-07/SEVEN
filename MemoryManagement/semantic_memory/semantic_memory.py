@@ -12,7 +12,7 @@ import threading
 from Database.chroma_db import semantic_memory_db
 from VectorDBClient.VectorClient import VectorDBClient
 
-from MemoryManagement.semantic_memory import memory_lifecycle
+from MemoryManagement.semantic_memory import memory_lifecycle, promotion
 import SessionManager.session_memory_tracker as session_memory_tracker
 from GlobalHelpers.logger import get_logger
 
@@ -82,7 +82,7 @@ class SemanticMemory:
             return None
 
         text = text.strip()
-        if not text:
+        if not promotion.eligible(text, source):
             return None
 
         # overflow guard on every store

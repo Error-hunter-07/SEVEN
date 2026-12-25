@@ -31,8 +31,7 @@ def on_session_end(session_id: str) -> None:
     """
     Called when user types /stop, the session exits cleanly, or as the
     shutdown fallback in LLMEngine/cli.py's finally block (Ctrl+C /
-    uncaught exception). Promotes important scratchpad state into
-    semantic memory, writes a structured session summary into working
+    uncaught exception). Writes a structured session summary into working
     memory, and writes an episodic memory row for this session — then
     wipes the scratchpad.
 
@@ -52,53 +51,12 @@ def on_session_end(session_id: str) -> None:
         log.info("on_session_end(%s): session already closed — skipping duplicate call.", session_id)
         return
 
-    # 1. Promote current goal if it exists
+    # Task state belongs in the session narrative. Only reviewed reflections,
+    # explicit saves and semantic extraction can promote a lasting fact.
     goal = scratchpad.get_current_goal()
-    if goal and len(goal) > 10:
-        semantic_memory.store(
-            text=f"User was working on: {goal}",
-            importance=0.75,
-            category="goals",
-            source="session_end"
-        )
-
-    # 2. Promote completed subtasks as experience
     completed_subtasks = scratchpad.get_completed_subtasks()
-
-    for task in completed_subtasks[:3]:
-        if task and len(str(task)) > 5:
-            semantic_memory.store(
-                text=f"User completed task: {task}",
-                importance=0.6,
-                category="experience",
-                source="session_end"
-            )
-
-    # 3. Promote any memory_updates the LLM explicitly set
-    for update in scratchpad.get_memory_updates():
-        # format is "type<insert>:data" or "type<update>:data"
-        if isinstance(update, str) and ":" in update:
-            _, data = update.split(":", 1)
-            if data.strip():
-                semantic_memory.store(
-                    text=data.strip(),
-                    importance=0.65,
-                    category="other",
-                    source="session_end"
-                )
-
-    # 4. Promote last error if it exists (useful for debugging context next session)
     last_error = scratchpad.get_last_error()
-    if last_error:
-        semantic_memory.store(
-            text=f"User encountered an issue last session: {str(last_error)[:200]}",
-            importance=0.5,
-            category="experience",
-            source="session_end"
-        )
 
-    # 5. Always persist a structured session summary into working memory
-    # too, regardless of whether the LLM used the bridge tool mid-session.
     try:
         import Tools.working_memory_tool as working_memory_tool
 

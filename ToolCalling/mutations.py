@@ -1,7 +1,8 @@
 """Journal persistent writes. Never repeat a mutation with an uncertain outcome."""
 import json
 from Database import local_db, turn_journal as journal
-from ToolCalling.results import ToolResult
+from ToolCalling.results import ToolResult, failure
+from MemoryManagement.semantic_memory import promotion
 
 WORKING = "add_scratchpad_memory_update"
 SEMANTIC = "store_semantic_memory"
@@ -13,7 +14,9 @@ def execute(turn_id, call, invoke):
     if previous:
         return previous["result"] or ToolResult("unknown", "Check interrupted write before retrying.").encode()
 
-    if name == WORKING:
+    if name == SEMANTIC and not promotion.explicit_request(journal.query_for(turn_id)):
+        result = failure("SCOPE", "Direct semantic saves require an explicit long-term memory request.")
+    elif name == WORKING:
         try:
             with local_db.atomic_transaction() as conn:
                 result = invoke(call)

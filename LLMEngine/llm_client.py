@@ -204,7 +204,7 @@ def resume_turn(turn_id=None):
     return turn_recovery.resume_turn(turn_id, request_completion, history_manager)
 
 
-def _run_turn(query, progress_callback, execute_tools):
+def _run_turn(query, progress_callback, execute_tools, turn_id):
     # CHANGED: the system message is now set ONCE to the literal
     # SYSTEM_PROMPT constant and never touched again for the rest of the
     # session — previously it was rebuilt every turn with per-query
@@ -267,7 +267,9 @@ def _run_turn(query, progress_callback, execute_tools):
 
     if not active_sessions_db_client.heartbeat(process_manager.session_id, (query, parsed_response)):
         log.error("Could not persist completed turn")
-    extraction_worker.queue_turn(process_manager.session_id, query, full_assistant_activity)
+    from Database import turn_journal
+    if all(row["status"] == "succeeded" for row in turn_journal.actions(turn_id)):
+        extraction_worker.queue_turn(process_manager.session_id, query, full_assistant_activity)
 
     # Rolling episodic chunk summarization: accumulate this turn,
     # and every CHUNK_INTERVAL_TURNS turns hand the accumulated

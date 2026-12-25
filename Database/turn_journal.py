@@ -55,3 +55,8 @@ def claim(turn_id, name, arguments):
 
 def record(conn, key, status, result):
     conn.execute("UPDATE tool_executions SET status=?, result=? WHERE id=?", (status, result, key))
+
+
+def query_for(turn_id):
+    return local_db.get_connection().execute(
+        "SELECT query FROM agent_turns WHERE id=?", (turn_id,)).fetchone()[0]
