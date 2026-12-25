@@ -1,5 +1,6 @@
 """Recover interrupted sessions from their persisted snapshots."""
 
+from SessionManager import session_finalization
 from datetime import datetime, timezone
 
 import Database.active_sessions_db_client as active_sessions_db_client
@@ -78,6 +79,8 @@ def finalize_crashed_session(stale_row: dict) -> None:
         version's docstring called an "acceptable loss".
     """
     stale_session_id = stale_row["session_id"]
+    if session_finalization.resume(stale_session_id) is not None:
+        return
     turn_count = int(stale_row.get("turn_count") or 0)
 
     chunk_summaries = stale_row.get("chunk_summaries") or []
@@ -109,7 +112,8 @@ def finalize_crashed_session(stale_row: dict) -> None:
         turn_count=turn_count,
     )
 
-    episode_id = episodic_memory_store.insert_episode(
+    session_finalization.finalize(
+        "\n\n".join(chunk_summaries) or conversation_snippet,
         session_id=stale_session_id,
         title=summary_result["title"],
         summary=summary_result["summary"],
@@ -121,30 +125,3 @@ def finalize_crashed_session(stale_row: dict) -> None:
         related_semantic_memory_ids=related_semantic_ids,
         importance=0.4,
     )
-    if episode_id is None:
-        log.warning("Failed to write recovered episodic memory row for crashed session %s.", stale_session_id)
-    else:
-        log.warning(
-            "Recovered crashed session %s as an interrupted episode (%d turns, %d chunk summaries, %d linked facts).",
-            stale_session_id, turn_count, len(chunk_summaries), len(related_semantic_ids),
-        )
-        # Queue the recovered session too — a crash shouldn't leave it
-        # permanently invisible to the sleep pipeline just because it
-        # never reached a clean on_session_end.
-        try:
-            conversation_text = (
-                "\n\n".join(chunk_summaries) if chunk_summaries else conversation_snippet
-            )
-            kg_sleep_queue_client.enqueue_session(
-                session_id=stale_session_id,
-                episodic_memory_id=episode_id,
-                semantic_memory_ids=related_semantic_ids,
-                conversation_text=conversation_text,
-            )
-        except Exception:
-            log.exception(
-                "Failed to enqueue crashed session %s for sleep processing (non-fatal).",
-                stale_session_id,
-            )
-
-    active_sessions_db_client.close_session(stale_session_id)

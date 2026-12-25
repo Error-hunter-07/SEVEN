@@ -7,6 +7,7 @@ own modules so each can handle its failures independently of session closure.
 from datetime import datetime, timezone
 
 # Session recovery and reflection review have independent failure handling.
+from SessionManager import session_finalization
 from SessionManager.session_recovery import recover_stale_sessions, render_conversation_snippet
 from SessionManager.reflection_consolidation import consolidate_reflections
 
@@ -167,7 +168,7 @@ def on_session_end(session_id: str) -> None:
                 "skipping episodic memory write.",
                 session_id, turn_count,
             )
-            episode_id = None
+            active_sessions_db_client.close_session(session_id)
         else:
             summary_result = episodic_summarizer.summarize_session(
                 goal=goal,
@@ -178,7 +179,9 @@ def on_session_end(session_id: str) -> None:
                 chunk_summaries=chunk_summaries,
             )
 
-            episode_id = episodic_memory_store.insert_episode(
+            conversation_text = "\n\n".join(chunk_summaries) or render_conversation_snippet(
+                active_sessions_db_client.get_full_conversation(session_id))
+            if not session_finalization.finalize(conversation_text,
                 session_id=session_id,
                 title=summary_result["title"],
                 summary=summary_result["summary"],
@@ -189,44 +192,11 @@ def on_session_end(session_id: str) -> None:
                 outcome=None,  # left unset until a real completion signal exists
                 related_semantic_memory_ids=related_semantic_ids,
                 importance=0.5,
-            )
-            if episode_id is None:
-                log.warning("Failed to write episodic memory row for session %s.", session_id)
-            else:
-                # Queue this session for the Knowledge Graph sleep pipeline
-                # BEFORE close_session() deletes active_sessions below —
-                # this is the only remaining place the conversation text
-                # and related_semantic_ids survive past this function.
-                try:
-                    conversation_text = (
-                        "\n\n".join(chunk_summaries) if chunk_summaries
-                        else render_conversation_snippet(
-                            active_sessions_db_client.get_full_conversation(session_id)
-                        )
-                    )
-                    kg_sleep_queue_client.enqueue_session(
-                        session_id=session_id,
-                        episodic_memory_id=episode_id,
-                        semantic_memory_ids=related_semantic_ids,
-                        conversation_text=conversation_text,
-                    )
-                except Exception:
-                    log.exception(
-                        "Failed to enqueue session %s for sleep processing (non-fatal).",
-                        session_id,
-                    )
+            ):
+                return
     except Exception:
-        log.exception("Failed to write episodic memory for session %s.", session_id)
+        log.exception("Retaining session %s for finalization retry.", session_id)
         return
-    # CHANGED: Keep the recovery marker when an episode write fails so its
-    # snapshot survives for the next startup recovery sweep.
-    if episode_id is None and (turn_count >= 2 or goal or completed_subtasks):
-        log.warning("Retaining session %s for recovery after failed episode write.", session_id)
-        return
-    try:
-        active_sessions_db_client.close_session(session_id)
-    except Exception:
-        log.exception("Failed to close active_sessions marker for session %s.", session_id)
 
     # 7. Session-end reflection consolidation: review all reflection rows
     #    written during this session, hard-delete noise, promote high-value

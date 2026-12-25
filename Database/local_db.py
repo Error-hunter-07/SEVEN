@@ -231,6 +231,10 @@ def _ensure_active_sessions_schema(conn: sqlite3.Connection) -> None:
     """
     conn.executescript(
         """
+        CREATE TABLE IF NOT EXISTS session_finalizations (
+            session_id TEXT PRIMARY KEY, stage TEXT NOT NULL, payload TEXT NOT NULL,
+            episode_id TEXT
+        );
         CREATE TABLE IF NOT EXISTS active_sessions (
             session_id                    TEXT PRIMARY KEY,
             started_at                    TEXT NOT NULL,

@@ -147,6 +147,7 @@ def insert_episode(
     importance=0.5,
     decay_count=0,
     merged_from=None,
+    episode_id=None,
 ) -> str | None:
     """Embeds title+summary and stores the episode. Returns the new
     episode id on success, None on failure (including DB not ready)."""
@@ -160,7 +161,9 @@ def insert_episode(
         log.warning("insert_episode: empty summary — refusing to store an unusable episode.")
         return None
 
-    episode_id = f"ep_{uuid.uuid4().hex[:12]}"
+    if episode_id and db.get(episode_id):
+        return episode_id
+    episode_id = episode_id or f"ep_{uuid.uuid4().hex[:12]}"
     document_text = f"{title or ''}\n{summary}".strip()
 
     metadata = _metadata_from_fields(
