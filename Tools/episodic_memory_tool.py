@@ -56,7 +56,7 @@ def _compile_episode_with_facts(episode: dict) -> str:
     return "\n".join(lines)
 
 
-def search_and_compile_episodic_context(query: str, k: int = 3) -> str:
+def search_and_compile_episodic_context(query: str, k: int = 3, *, strict=False) -> str:
     """
     Shared search-and-compile logic. Semantically searches episode
     title+summary text, and for each match, pulls its linked semantic
@@ -77,6 +77,8 @@ def search_and_compile_episodic_context(query: str, k: int = 3) -> str:
     try:
         episodes = episodic_memory_store.search_episodes(query, k=k)
     except Exception:
+        if strict:
+            raise
         log.exception("search_episodes failed for query '%s' (non-fatal).", query[:80])
         return ""
 
@@ -115,7 +117,7 @@ def search_episodic_memory(query: str, k: int = 3) -> str:
     """
     if episodic_memory_store._get_db() is None:
         raise RuntimeError("Episodic memory unavailable")
-    output = search_and_compile_episodic_context(query, k=k)
+    output = search_and_compile_episodic_context(query, k=k, strict=True)
     if not output:
         output = "No relevant past sessions found."
 
@@ -157,7 +159,7 @@ def browse_episodic_memory(
         )
     except Exception:
         log.exception("browse_episodic_memory failed for mode='%s' (non-fatal).", mode)
-        episodes = []
+        raise
 
     if not episodes:
         output = "No matching episodes found."

@@ -16,6 +16,7 @@ NOT directly exposed to the LLM via the tool registry.
 """
 
 import json
+from Database.local_db import after_commit
 import Database.working_memory_db_client as working_memory_db_client
 import Runtime.process_manager as process_manager
 import Tools.scratchpad_tool as scratchpad_tool
@@ -39,10 +40,9 @@ def insert_working_memory(memory_type, key, value, priority=0.5,relevance=0.5, s
         source,
         tags
     )
-    scratchpad_tool.add_scratchpad_tool_output(
-        "insert_working_memory",
-        f"Inserted working memory key='{key}' type='{memory_type}' result={result}"
-    )
+    if result:
+        after_commit(lambda: scratchpad_tool.add_scratchpad_tool_output(
+            "insert_working_memory", f"Inserted working memory ID: {result}"))
     return result
 
 
@@ -76,11 +76,9 @@ def update_working_memory(memory_id, key=None, value=None, priority=None,
     success = working_memory_db_client.update_working_memory(
         memory_id, key, value, priority, relevance, expires_at, source, tags
     )
-    scratchpad_tool.add_scratchpad_tool_output(
-        "update_working_memory",
-        f"Updated working memory ID: {memory_id}" if success
-        else f"FAILED to update working memory ID: {memory_id} (no matching row)"
-    )
+    if success:
+        after_commit(lambda: scratchpad_tool.add_scratchpad_tool_output(
+            "update_working_memory", f"Updated working memory ID: {memory_id}"))
     return success
 
 def add_scratchpad_memory_update_flat(memory_type, key=None, value=None,
@@ -103,56 +101,16 @@ def add_scratchpad_memory_update_flat(memory_type, key=None, value=None,
         if not result:
             return failure("INSERT_FAILED", "Working memory insert failed.", True)
 
-    import MemoryManagement.shortterm_memory.scratchpad as scratchpad_module
-    scratchpad_module.scratchpad.add_memory_update(memory_type, str(value), update)
-    scratchpad_tool.add_scratchpad_tool_output(
-        "add_scratchpad_memory_update",
-        f"Memory {'update' if update else 'insert'} completed for type='{memory_type}' key='{key}'"
-    )
+    def record_update():
+        from MemoryManagement.shortterm_memory.scratchpad import scratchpad
+        scratchpad.add_memory_update(memory_type, str(value), update)
+        scratchpad_tool.add_scratchpad_tool_output(
+            "add_scratchpad_memory_update", f"Saved working memory ID: {result}")
+
+    after_commit(record_update)
     return result
 
 
 def add_scratchpad_memory_update(memory_type, data, update=False):
-    try:
-        data_parsed = json.loads(data)
-    except json.JSONDecodeError as e:
-        log.warning("add_scratchpad_memory_update: invalid JSON in data — %s", e)
-        scratchpad_tool.add_scratchpad_tool_output(
-            "add_scratchpad_memory_update",
-            f"FAILED — invalid JSON: {e}"
-        )
-        return
-
-    if memory_type == "working_memory" and not update:
-        insert_working_memory(
-            memory_type=memory_type,
-            key=data_parsed.get("key"),
-            value=data_parsed.get("value"),
-            priority=data_parsed.get("priority", 0.5),
-            relevance=data_parsed.get("relevance", 0.5),
-            source=data_parsed.get("source"),
-            tags=data_parsed.get("tags")
-        )
-    elif memory_type == "working_memory" and update:
-        update_working_memory(
-            memory_id=data_parsed.get("memory_id"),
-            key=data_parsed.get("key"),
-            value=data_parsed.get("value"),
-            priority=data_parsed.get("priority"),
-            relevance=data_parsed.get("relevance"),
-            expires_at=data_parsed.get("expires_at"),
-            source=data_parsed.get("source"),
-            tags=data_parsed.get("tags")
-        )
-
-    import MemoryManagement.shortterm_memory.scratchpad as scratchpad_module
-    scratchpad_module.scratchpad.add_memory_update(memory_type, data, update)
-    scratchpad_tool.add_scratchpad_tool_output(
-        "add_scratchpad_memory_update",
-        f"Memory {'update' if update else 'insert'} completed for type='{memory_type}'"
-    )
-
-
-# def delete_working_memory(memory_id):
-#     working_memory_db_client.delete_working_memory(memory_id)
-#     scratchpad_tool.add_scratchpad_tool_output(f"Deleted working memory with ID: {memory_id}")
+    """Legacy JSON input uses the same validation and result contract."""
+    return add_scratchpad_memory_update_flat(memory_type, update=update, **json.loads(data))

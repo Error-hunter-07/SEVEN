@@ -132,6 +132,7 @@ class _TransactionConnection:
     def __init__(self, connection):
         self.connection = connection
         self.failed = False
+        self.on_commit = []
 
     def execute(self, *args, **kwargs):
         try:
@@ -152,6 +153,15 @@ class _TransactionConnection:
         self.failed = True
 
 
+def after_commit(callback):
+    """Publish in-memory effects only once the outer SQLite write commits."""
+    transaction = getattr(_local, "override", None)
+    if isinstance(transaction, _TransactionConnection):
+        transaction.on_commit.append(callback)
+    else:
+        callback()
+
+
 @contextmanager
 def atomic_transaction():
     """Group client writes and acknowledgement into one SQLite commit."""
@@ -169,6 +179,11 @@ def atomic_transaction():
     except BaseException:
         conn.rollback()
         raise
+    for callback in transaction.on_commit:
+        try:
+            callback()
+        except Exception:
+            log.exception("Post-commit notification failed")
 
 
 @contextmanager

@@ -43,3 +43,24 @@ def test_uncertain_external_write_is_not_reissued(monkeypatch):
     monkeypatch.setattr(chroma_db, "semantic_memory_db", db)
     assert "succeeded" in mutations.reconcile(turn)
     journal.finish(turn, "completed")
+
+
+def test_receipt_failure_rolls_back_write_and_scratchpad(monkeypatch):
+    import pytest
+    from Database import local_db, turn_journal as journal
+    from ToolCalling import executor
+    from Tools import working_memory_tool
+    from MemoryManagement.shortterm_memory.scratchpad import scratchpad
+
+    turn_id = journal.begin("rollback", "store")
+    monkeypatch.setattr(working_memory_tool, "_get_session_id", lambda: "rollback")
+    monkeypatch.setattr(scratchpad, "add_memory_update", Mock())
+    monkeypatch.setattr(journal, "record", Mock(side_effect=RuntimeError("receipt failure")))
+    with pytest.raises(RuntimeError, match="receipt failure"):
+        executor.execute_tool_calls(turn_id=turn_id, native_tool_calls=[{
+            "id": "call", "function": {"name": "add_scratchpad_memory_update",
+            "arguments": {"memory_type": "working_memory", "key": "test", "value": "value"}}}])
+    assert not local_db.get_connection().execute(
+        "SELECT id FROM working_memory WHERE session_id='rollback'").fetchone()
+    scratchpad.add_memory_update.assert_not_called()
+    journal.finish(turn_id, "completed")
