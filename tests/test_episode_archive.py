@@ -22,3 +22,25 @@ def test_archive_hides_sources_and_retains_them(monkeypatch):
     assert [r["id"] for r in store.search_episodes("question")] == ["new"]
     assert not archive.cleanup_candidates()
     db.delete_many.assert_not_called()
+
+
+def test_verified_merge_keeps_queued_graph_evidence(monkeypatch):
+    from KnowledgeGraph import memory_selector
+    from MemoryManagement.episodic_memory import memory_lifecycle as life
+    from Database import episode_archive
+
+    store = life.episodic_memory_store
+    db = Mock()
+    records = {key: {"id": key, "text": key, "metadata": {}} for key in ("src1", "src2")}
+    db.get.side_effect = records.get
+    db.add.side_effect = lambda **row: records.setdefault(row["id"], row)
+    db.get_by_metadata.side_effect = lambda **kw: list(records.values())
+    monkeypatch.setattr(store, "_get_db", lambda: db)
+    monkeypatch.setattr(life.summarizer, "_call_llm_json", lambda *args, **kw: {
+        "title": "Combined", "summary": "Both sessions", "covered_sources": [1, 2]})
+    batch = [store.get_episode_by_id(key) for key in records]
+    assert life._merge_batch(batch, 1)
+    assert {"src1", "src2"} <= episode_archive.archived_ids()
+    assert [ep["summary"] for ep in store.get_recent_episodes()] == ["Both sessions"]
+    assert memory_selector._fetch_episode_text("src2") == "src2"
+    db.delete_many.assert_not_called()

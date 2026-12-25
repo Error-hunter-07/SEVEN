@@ -149,11 +149,12 @@ def _merge_batch(batch: list[dict], new_decay_count: int) -> bool:
             log.error("Episodic decay: failed to insert merged summary row — leaving source rows intact.")
             return False
 
-        stored = episodic_memory_store._get_db().get(new_id)
-        if not stored:
+        replacement = episodic_memory_store.get_episode_by_id(new_id)
+        if not replacement:
             return False
-        replacement = episodic_memory_store._row_from_result(stored)
-        if not replacement["summary"].strip() or sorted(replacement["merged_from"] or []) != sorted(merged_ids):
+        if (not replacement["summary"].strip()
+                or sorted(replacement["merged_from"] or []) != sorted(merged_ids)
+                or set(replacement["related_semantic_memory_ids"]) != set(related_ids)):
             return False
         episode_archive.archive(merged_ids, new_id)
         return True

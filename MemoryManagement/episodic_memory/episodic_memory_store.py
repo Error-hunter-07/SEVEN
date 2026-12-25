@@ -193,13 +193,15 @@ def search_episodes(query: str, k: int = 5) -> list[dict]:
     return [_row_from_result(r) for r in results if r["id"] not in hidden][:k]
 
 
+def get_episode_by_id(episode_id: str):
+    """Resolve exact historical evidence, including archived sources."""
+    db = _get_db()
+    row = db.get(episode_id) if db and episode_id else None
+    return _row_from_result(row) if row else None
+
+
 def get_recent_episodes(limit: int = 5) -> list[dict]:
-    """
-    Most recent episodes, newest first. Chroma's .get() has no ORDER BY,
-    so this fetches a reasonably-bounded superset (limit * 4, capped)
-    and sorts by start_time_epoch in Python — cheap at the scale this
-    app operates at (dozens to low hundreds of episodes, not millions).
-    """
+    """Exclude archived sources and sort before applying the result limit."""
     db = _get_db()
     if db is None:
         return []

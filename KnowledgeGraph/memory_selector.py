@@ -105,18 +105,6 @@ class SessionBundle:
 # Internal: ChromaDB fetchers (late imports — ChromaDB inits on bg thread)
 # ---------------------------------------------------------------------------
 
-def _get_episodic_store():
-    """Late import to avoid import-time ChromaDB initialisation."""
-    try:
-        from MemoryManagement.episodic_memory.episodic_memory_store import (
-            get_episodes_by_session,
-        )
-        return get_episodes_by_session
-    except Exception as e:
-        log.warning("_get_episodic_store: import failed: %s", e)
-        return None
-
-
 def _get_semantic_memory():
     """Late import to avoid import-time ChromaDB initialisation."""
     try:
@@ -127,32 +115,14 @@ def _get_semantic_memory():
         return None
 
 
-def _fetch_episode_text(session_id: str) -> str:
-    """
-    Fetch episode text for a session from ChromaDB episodic memory.
-
-    Returns "title\\nsummary" string, or "" if unavailable.
-    Uses get_episodes_by_session() rather than fetching by episodic_memory_id
-    directly — this is more robust because the ChromaDB id may have been
-    recycled by decay/merge cycles, while session_id is stable.
-    """
-    get_episodes_by_session = _get_episodic_store()
-    if get_episodes_by_session is None:
-        return ""
-
+def _fetch_episode_text(episode_id: str) -> str:
+    """The queue identifies the exact episode, even after a later merge."""
     try:
-        episodes = get_episodes_by_session(session_id)
-        if not episodes:
-            log.debug("_fetch_episode_text: no episode found for session=%s.", session_id)
-            return ""
-        # Take the most recent (first after sort by start_time_epoch DESC)
-        ep = episodes[0]
-        title   = ep.get("title", "").strip()
-        summary = ep.get("summary", "").strip()
-        parts = [p for p in [title, summary] if p]
-        return "\n".join(parts)
-    except Exception as e:
-        log.error("_fetch_episode_text(session=%s) error: %s", session_id, e, exc_info=True)
+        from MemoryManagement.episodic_memory.episodic_memory_store import get_episode_by_id
+        episode = get_episode_by_id(episode_id)
+        return episode["text"] if episode else ""
+    except Exception:
+        log.exception("Could not load queued episode %s", episode_id)
         return ""
 
 
@@ -212,7 +182,7 @@ def _hydrate(queue_row: dict) -> Optional[SessionBundle]:
     conversation_text   = queue_row.get("conversation_text", "")
 
     # Fetch texts from ChromaDB — both are best-effort and non-fatal
-    episode_text    = _fetch_episode_text(session_id)
+    episode_text    = _fetch_episode_text(episodic_memory_id)
     semantic_texts  = _fetch_semantic_texts(semantic_memory_ids)
 
     log.debug(
