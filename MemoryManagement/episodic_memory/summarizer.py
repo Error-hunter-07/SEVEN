@@ -182,7 +182,10 @@ def _call_llm_json(system_prompt: str, user_content: str, max_tokens: int = 1600
             timeout=_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
-        raw_text = response.json().get("choices", [{}])[0].get("message", {}).get("content") or "{}"
+        choice = response.json()["choices"][0]
+        if choice.get("finish_reason") == "length":
+            return None
+        raw_text = choice.get("message", {}).get("content") or "{}"
         raw_text = _strip_hidden_reasoning(raw_text) or "{}"
         return _parse_json_object(raw_text)
     except Exception as e:
@@ -461,23 +464,22 @@ def summarize_crashed(session_id, chunk_summaries=None, full_conversation_snippe
     return _normalize_result(result, fallback)
 
 
-def summarize_merge(episodes: list[dict]) -> dict:
-    """Called from the decay lifecycle to collapse a batch of aged,
-    same-level episodes into one summary row."""
-    lines = []
-    for ep in episodes:
-        title = ep.get("title") or "(untitled)"
-        summary = ep.get("summary") or ""
-        lines.append(f"- {title}: {summary}")
-
-    fallback = {
-        "title": f"Merged history ({len(episodes)} episodes)",
-        "summary": " ".join(str(ep.get("summary") or "") for ep in episodes)[:2000] or "No summary available.",
-        "key_topics": sorted({t for ep in episodes for t in (ep.get("key_topics") or [])})[:6],
-    }
-
-    if not lines:
-        return fallback
-
-    result = _call_llm_json(_MERGE_SUMMARY_SYSTEM, "\n".join(lines), max_tokens=1600)
-    return _normalize_result(result, fallback)
+def summarize_merge(episodes: list[dict]) -> dict | None:
+    """A fallback is never sufficient evidence for retiring source episodes."""
+    if not episodes or any(not (ep.get("summary") or "").strip() for ep in episodes):
+        return None
+    lines = [f"{index}. {ep.get('title')}: {ep['summary']}"
+             for index, ep in enumerate(episodes, 1)]
+    prompt = _MERGE_SUMMARY_SYSTEM + (
+        "\nInclude covered_sources, an array of the integer indices of all episodes summarized.")
+    result = _call_llm_json(prompt, "\n".join(lines), max_tokens=1600)
+    if not isinstance(result, dict):
+        return None
+    if any(not isinstance(result.get(k), str) or not result[k].strip() for k in ("title", "summary")):
+        return None
+    indices = result.get("covered_sources")
+    if not isinstance(indices, list) or any(type(i) is not int for i in indices):
+        return None
+    if sorted(indices) != list(range(1, len(lines) + 1)):
+        return None
+    return _normalize_result(result, {"key_topics": []})

@@ -231,6 +231,9 @@ def _ensure_active_sessions_schema(conn: sqlite3.Connection) -> None:
     """
     conn.executescript(
         """
+        CREATE TABLE IF NOT EXISTS episode_archive (
+            episode_id TEXT PRIMARY KEY, replacement TEXT NOT NULL, eligible_after REAL NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS session_turns (
             session_id TEXT NOT NULL, number INTEGER NOT NULL,
             question TEXT NOT NULL, answer TEXT NOT NULL,
