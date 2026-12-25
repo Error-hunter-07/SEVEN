@@ -149,6 +149,7 @@ class SemanticMemory:
                 "polarity":      polarity,
                 "source":        source,
                 "created_at":    now,
+                "decay_cycles_applied": 0,
                 "last_accessed": now,
                 "access_count":  0,
             },
