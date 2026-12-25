@@ -38,6 +38,10 @@ Rules:
 - Do NOT extract facts about yourself (Seven) or general knowledge.
 - Assign an importance score 0.0–1.0 (1.0 = critical identity/preference, 0.5 = moderately useful).
 - Assign a category: one of: identity, education, interests, goals, preferences, experience, relationships, other.
+- For repeated corrections within this batch use the latest explicit value.
+- Include scope (user or project), subject, attribute, value, unit and period.
+  Preserve project names and dates. Use empty strings for unknown fields.
+  Set correction to true only when the user explicitly revises a previous fact.
 - Assign a polarity: "positive" (user likes/wants/prefers), "negative" (user dislikes/opposes/avoids), or "neutral" (factual, no preference signal).
 
 Respond ONLY with a valid JSON array. No explanation, no markdown fences.
@@ -78,7 +82,7 @@ def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
             importance=float(fact.get("importance", 0.5)),
             category=fact.get("category", "other"),
             polarity=fact.get("polarity", "neutral"),
-            source="conversation",
+            source="conversation", fact=fact,
         )
         if strict and stored is None:
             raise RuntimeError("Semantic memory write failed")

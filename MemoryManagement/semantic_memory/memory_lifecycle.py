@@ -111,6 +111,8 @@ def _prune(db) -> None:
 
     scored: list[tuple[float, str, float]] = []
     for mem_id, meta in zip(all_mem["ids"], all_mem["metadatas"]):
+        if meta.get("superseded_by") or meta.get("supersedes") or meta.get("pending_review"):
+            continue
         importance   = float(meta.get("importance", 0.5))
         access_count = int(meta.get("access_count", 0))
         score = (importance * 0.7) + (min(access_count, 10) / 10 * 0.3)
