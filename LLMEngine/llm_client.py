@@ -267,8 +267,8 @@ def _run_turn(query, progress_callback, execute_tools, turn_id):
 
     if not active_sessions_db_client.heartbeat(process_manager.session_id, (query, parsed_response)):
         log.error("Could not persist completed turn")
-    from Database import turn_journal
-    if all(row["status"] == "succeeded" for row in turn_journal.actions(turn_id)):
+    from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
+    if all(row["status"] == "succeeded" for row in executions.get_tool_executions(turn_id)):
         extraction_worker.queue_turn(process_manager.session_id, query, full_assistant_activity)
 
     # Rolling episodic chunk summarization: accumulate this turn,

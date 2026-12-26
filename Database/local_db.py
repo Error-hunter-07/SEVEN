@@ -246,28 +246,6 @@ def _ensure_active_sessions_schema(conn: sqlite3.Connection) -> None:
     """
     conn.executescript(
         """
-        CREATE TABLE IF NOT EXISTS agent_turns (
-            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, query TEXT NOT NULL,
-            status TEXT NOT NULL, created REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS tool_executions (
-            id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES agent_turns(id),
-            name TEXT NOT NULL, arguments TEXT NOT NULL, status TEXT NOT NULL,
-            result TEXT, created REAL NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS executions_by_turn ON tool_executions(turn_id);
-        CREATE TABLE IF NOT EXISTS episode_archive (
-            episode_id TEXT PRIMARY KEY, replacement TEXT NOT NULL, eligible_after REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS session_turns (
-            session_id TEXT NOT NULL, number INTEGER NOT NULL,
-            question TEXT NOT NULL, answer TEXT NOT NULL,
-            PRIMARY KEY(session_id, number)
-        );
-        CREATE TABLE IF NOT EXISTS session_finalizations (
-            session_id TEXT PRIMARY KEY, stage TEXT NOT NULL, payload TEXT NOT NULL,
-            episode_id TEXT
-        );
         CREATE TABLE IF NOT EXISTS active_sessions (
             session_id                    TEXT PRIMARY KEY,
             started_at                    TEXT NOT NULL,
@@ -741,6 +719,58 @@ def _ensure_durable_jobs_schema(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS durable_jobs_ready
             ON durable_jobs(kind, state, available);
+    """)
+
+
+def _ensure_agent_turns_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS agent_turns (
+            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, query TEXT NOT NULL,
+            status TEXT NOT NULL, created REAL NOT NULL
+        );
+    """)
+
+
+def _ensure_tool_executions_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS tool_executions (
+            id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES agent_turns(id),
+            name TEXT NOT NULL, arguments TEXT NOT NULL, status TEXT NOT NULL,
+            result TEXT, created REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS executions_by_turn ON tool_executions(turn_id);
+    """)
+
+
+def _ensure_episode_archive_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS episode_archive (
+            episode_id TEXT PRIMARY KEY, replacement TEXT NOT NULL, eligible_after REAL NOT NULL
+        );
+    """)
+
+
+def _ensure_session_turns_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS session_turns (
+            session_id TEXT NOT NULL, number INTEGER NOT NULL,
+            question TEXT NOT NULL, answer TEXT NOT NULL,
+            PRIMARY KEY(session_id, number)
+        );
+    """)
+
+
+def _ensure_session_finalizations_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS session_finalizations (
+            session_id TEXT PRIMARY KEY, stage TEXT NOT NULL, payload TEXT NOT NULL,
+            episode_id TEXT
+        );
+    """)
+
+
+def _ensure_chunk_receipts_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
         CREATE TABLE IF NOT EXISTS chunk_receipts (
             id TEXT PRIMARY KEY, summary TEXT NOT NULL
         );
@@ -775,6 +805,12 @@ def _ensure_schema() -> None:
                 ("kg_graph_logs",    _ensure_kg_graph_logs_schema),
                 ("kg_sleep_queue",   _ensure_kg_sleep_queue_schema),
                 ("durable_jobs",     _ensure_durable_jobs_schema),
+                ("agent_turns", _ensure_agent_turns_schema),
+                ("tool_executions", _ensure_tool_executions_schema),
+                ("episode_archive", _ensure_episode_archive_schema),
+                ("session_turns", _ensure_session_turns_schema),
+                ("session_finalizations", _ensure_session_finalizations_schema),
+                ("chunk_receipts", _ensure_chunk_receipts_schema),
             ):
                 try:
                     fn(conn)
