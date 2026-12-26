@@ -127,7 +127,7 @@ On the first startup:
 5. The background LLM server starts on a daemon thread (if configured)
 6. Background workers (extraction, chunk summary, reflection) start
 
-All subsequent startups skip the embedding download and load from cache.
+Embedding initialization loads the local cache by default. For the first download, set `SEVEN_ALLOW_MODEL_DOWNLOAD=1` explicitly, then return it to 0 for offline use.
 
 ---
 
