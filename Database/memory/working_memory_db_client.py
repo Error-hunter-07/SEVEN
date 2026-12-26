@@ -17,7 +17,7 @@ clock), so expiry is enforced at the application level, in three parts:
 
 Actual deletion of expired rows (so the DB file doesn't grow forever)
 happens in Database/working_memory_lifecycle.py, run at startup —
-mirroring the existing MemoryManagement/semantic_memory/memory_lifecycle.py
+mirroring the existing MemoryManagement/semantic_memory/semantic_memory_lifecycle.py
 decay/prune pattern.
 
 ADDED (reflection layer):
@@ -308,7 +308,7 @@ def delete_working_memory(memory_id: str) -> bool:
     (SessionManager/session_lifecycle.py) to permanently remove
     reflection rows judged as low-value noise. This is an intentional,
     immediate removal — not the passive TTL expiry handled by
-    MemoryManagement/working_memory/memory_lifecycle.py.
+    MemoryManagement/working_memory/working_memory_lifecycle.py.
 
     Returns True if exactly one row was deleted, False if the id was
     not found or the delete failed.

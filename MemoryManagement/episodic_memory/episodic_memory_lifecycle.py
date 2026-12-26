@@ -1,8 +1,8 @@
 """
-MemoryManagement/episodic_memory/memory_lifecycle.py
+MemoryManagement/episodic_memory/episodic_memory_lifecycle.py
 
 Decay-by-summarization for episodic memory. Structurally mirrors
-MemoryManagement/semantic_memory/memory_lifecycle.py (background daemon
+MemoryManagement/semantic_memory/semantic_memory_lifecycle.py (background daemon
 thread, run once per session start) and never deletes knowledge
 outright — old rows get merged into a single new summary row instead of
 being dropped.
@@ -33,7 +33,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
-import MemoryManagement.episodic_memory.summarizer as summarizer
+import MemoryManagement.episodic_memory.episode_summarizer as summarizer
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)

@@ -4,7 +4,7 @@ import pytest
 
 @pytest.mark.parametrize("response", [None, {}, {"summary": "partial", "title": "t", "covered_sources": [1]}])
 def test_failed_merge_keeps_every_source(monkeypatch, response):
-    from MemoryManagement.episodic_memory import memory_lifecycle as life
+    from MemoryManagement.episodic_memory import episodic_memory_lifecycle as life
     monkeypatch.setattr(life.summarizer, "_call_llm_json", lambda *a, **kw: response)
     insert = Mock()
     monkeypatch.setattr(life.episodic_memory_store, "insert_episode", insert)
@@ -26,7 +26,7 @@ def test_archive_hides_sources_and_retains_them(monkeypatch):
 
 def test_verified_merge_keeps_queued_graph_evidence(monkeypatch):
     from KnowledgeGraph import memory_selector
-    from MemoryManagement.episodic_memory import memory_lifecycle as life
+    from MemoryManagement.episodic_memory import episodic_memory_lifecycle as life
     from MemoryManagement.episodic_memory import episode_archiver
 
     store = life.episodic_memory_store

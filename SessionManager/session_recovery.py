@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import Database.sessions.active_sessions_db_client as active_sessions_db_client
 import Database.knowledge_graph.kg_sleep_queue_db_client as kg_sleep_queue_db_client
 import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
-import MemoryManagement.episodic_memory.summarizer as episodic_summarizer
+import MemoryManagement.episodic_memory.episode_summarizer as episodic_summarizer
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)

@@ -108,7 +108,7 @@ class SessionBundle:
 def _get_semantic_memory():
     """Late import to avoid import-time ChromaDB initialisation."""
     try:
-        from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
+        from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory
         return semantic_memory
     except Exception as e:
         log.warning("_get_semantic_memory: import failed: %s", e)

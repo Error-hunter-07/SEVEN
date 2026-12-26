@@ -4,7 +4,7 @@ import json
 
 import Database.memory.working_memory_db_client as working_memory_db_client
 import LLMEngine.llm_request_lock as llm_request_lock
-from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
+from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory
 from GlobalHelpers.config import settings
 from GlobalHelpers.logger import get_logger
 
@@ -242,8 +242,8 @@ def consolidate_reflections(session_id: str) -> None:
         if not isinstance(value, dict):
             continue
         directive_text = str(value.get("directive") or "").strip()
-        from MemoryManagement.semantic_memory import promotion
-        if not promotion.eligible(directive_text, "reflection_consolidation", value.get("scope", "session")):
+        from MemoryManagement.semantic_memory import memory_promotion_policy as promotion
+        if not promotion.is_eligible_for_promotion(directive_text, "reflection_consolidation", value.get("scope", "session")):
             continue
         confidence = value.get("confidence", 0.5)
         try:

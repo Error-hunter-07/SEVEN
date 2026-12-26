@@ -1,5 +1,5 @@
 """
-MemoryManagement/episodic_memory/summarizer.py
+MemoryManagement/episodic_memory/episode_summarizer.py
 
 Generates episodic memory content via dedicated LLM calls — separate,
 focused requests to the local llama-server, not part of the main

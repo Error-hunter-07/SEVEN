@@ -1,4 +1,4 @@
-# from .summarizer import summarize
+# from .conversation_summarizer import summarize
 
 # conversation_summary = ""
 

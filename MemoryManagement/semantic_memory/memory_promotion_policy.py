@@ -8,16 +8,16 @@ _TEMPORARY = re.compile(
 _EXPLICIT = re.compile(r"\b(?:remember|memorize|memorise|store|save|keep in mind|make a note)\b", re.I)
 
 
-def temporary(text):
+def is_temporary_instruction(text):
     return bool(_TEMPORARY.search(text))
 
 
-def explicit_request(query):
-    return bool(_EXPLICIT.search(query)) and not temporary(query)
+def is_explicit_request(query):
+    return bool(_EXPLICIT.search(query)) and not is_temporary_instruction(query)
 
 
-def eligible(text, source, scope="user"):
+def is_eligible_for_promotion(text, source, scope="user"):
     if source not in {"conversation", "llm_tool_call", "reflection_consolidation"}:
         return False
     return (scope in {"user", "project"} and bool(text.strip())
-            and not text.rstrip().endswith("?") and not temporary(text))
+            and not text.rstrip().endswith("?") and not is_temporary_instruction(text))

@@ -9,7 +9,7 @@ import pytest
     ("User prefers to work remotely on Fridays.", "User does not prefer to work remotely on Fridays."),
 ])
 def test_current_and_historical_recall(first, second, monkeypatch):
-    from MemoryManagement.semantic_memory import semantic_memory as module
+    from MemoryManagement.semantic_memory import semantic_memory_store as module
     monkeypatch.setattr(module.session_memory_tracker, "record", lambda _: None)
     backend = Mock()
     backend.count.return_value = 0
@@ -17,8 +17,7 @@ def test_current_and_historical_recall(first, second, monkeypatch):
     backend.add.side_effect = lambda **row: rows.setdefault(row["id"], row)
     backend.get.side_effect = rows.get
     backend.update.side_effect = lambda id, metadata: rows[id]["metadata"].update(metadata) or True
-    backend.find_duplicate.side_effect = lambda *a, **kw: next(iter(rows.values()), None)
-    backend.search.side_effect = lambda **kw: list(rows.values())
+    backend.search.side_effect = lambda *args, **kw: [dict(row, score=0.05) for row in rows.values()]
     memory = module.SemanticMemory.__new__(module.SemanticMemory)
     memory._db = backend
     old = memory.store(first)
@@ -29,11 +28,11 @@ def test_current_and_historical_recall(first, second, monkeypatch):
 
 
 def test_comparison_respects_subject_and_scope():
-    from MemoryManagement.semantic_memory.fact_comparison import Claim, Decision, compare
+    from MemoryManagement.semantic_memory.fact_matcher import Claim, Decision, compare_facts
     a = Claim("User likes Python", {})
-    assert compare(a, Claim("User enjoys Python", {})) == Decision.SAME
-    assert compare(Claim("Laptop budget is 20000", {}), Claim("Phone budget is 30000", {})) == Decision.SEPARATE
+    assert compare_facts(a, Claim("User enjoys Python", {})) == Decision.SAME
+    assert compare_facts(Claim("Laptop budget is 20000", {}), Claim("Phone budget is 30000", {})) == Decision.SEPARATE
     first = Claim("Project uses Python", {"subject": "seven", "attribute": "language", "value": "Python"})
     next_fact = Claim("Project uses Java", {**first.meta, "value": "Java"})
-    assert compare(first, next_fact) == Decision.REVIEW
-    assert compare(first, Claim(next_fact.text, {**next_fact.meta, "correction": True})) == Decision.CORRECTION
+    assert compare_facts(first, next_fact) == Decision.REVIEW
+    assert compare_facts(first, Claim(next_fact.text, {**next_fact.meta, "correction": True})) == Decision.CORRECTION

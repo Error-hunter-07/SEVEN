@@ -59,7 +59,7 @@ os.environ["TRANSFORMERS_OFFLINE"] = "1"
 logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
 logging.getLogger("transformers").setLevel(logging.WARNING)
 
-from VectorDBClient.ChromaClient import ChromaClient
+from VectorDBClient.chroma_client import ChromaClient
 import threading
 from GlobalHelpers.logger import get_logger
 from GlobalHelpers.config import settings

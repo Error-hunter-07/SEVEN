@@ -102,7 +102,7 @@ def _search_keyword(query: str) -> list:
 def _search_semantic(query: str, k: int = 5) -> list[str]:
     """Doubly-indirect tier-2 source: embedding similarity finds a memory,
     then the memory->node link table surfaces the node."""
-    from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
+    from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory
     import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
     import Database.knowledge_graph.kg_memory_nodes_db_client as kg_memory_nodes_db_client
 

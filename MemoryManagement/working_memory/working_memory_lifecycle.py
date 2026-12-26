@@ -1,5 +1,5 @@
 """
-MemoryManagement/working_memory/memory_lifecycle.py
+MemoryManagement/working_memory/working_memory_lifecycle.py
 
 Deletes expired working_memory rows so the SQLite file doesn't grow
 forever. Filtering expired rows out of reads (see
@@ -7,7 +7,7 @@ Database/memory/working_memory_db_client.py) keeps them from being surfaced to
 the LLM, but doesn't reclaim disk space — this is the part that
 actually removes them.
 
-Mirrors MemoryManagement/semantic_memory/memory_lifecycle.py's pattern
+Mirrors MemoryManagement/semantic_memory/semantic_memory_lifecycle.py's pattern
 (same folder shape, same "run once at startup on a background thread"
 approach), just for working memory's TTL-based expiry instead of
 semantic memory's importance-based decay/prune. Can also be called from

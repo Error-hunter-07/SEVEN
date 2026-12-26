@@ -48,7 +48,7 @@ def start(db) -> None:
 def _run(db) -> None:
     try:
         _apply_decay(db)
-        _prune(db)
+        prune(db)
     except Exception as e:
         log.exception("Memory lifecycle pass failed (non-fatal)")
 
@@ -58,15 +58,15 @@ def _apply_decay(db) -> None:
     Decays importance of memories older than DECAY_INTERVAL_DAYS.
     Writes back only when the change is meaningful (> 0.001).
     """
-    all_mem = db._collection.get(include=["metadatas", "documents"])
-    if not all_mem["ids"]:
+    all_mem = db.list_metadata()
+    if not all_mem:
         log.debug("Decay pass: collection empty, nothing to do.")
         return
 
     now = datetime.now(timezone.utc)
     updates: list[tuple[str, float, dict]] = []
 
-    for mem_id, meta in zip(all_mem["ids"], all_mem["metadatas"]):
+    for mem_id, meta in all_mem:
         if meta.get("superseded_by"):
             continue
         created_raw = meta.get("created_at", "")
@@ -91,26 +91,24 @@ def _apply_decay(db) -> None:
         return
 
     for mem_id, new_importance, meta in updates:
-        db._collection.update(
-            ids=[mem_id],
-            metadatas=[{**meta, "importance": new_importance}]
-        )
+        if not db.update_metadata(mem_id, {**meta, "importance": new_importance}):
+            raise RuntimeError(f"Could not apply decay to {mem_id}")
 
     log.info("Decayed %d memories.", len(updates))
 
 
-def _prune(db) -> None:
+def prune(db) -> None:
     """
     Two-pass pruning:
       Pass 1 — delete anything below MIN_IMPORTANCE floor (unconditional).
       Pass 2 — if still over MAX_MEMORIES, delete lowest-scored until PRUNE_TARGET.
     """
-    all_mem = db._collection.get(include=["metadatas"])
-    if not all_mem["ids"]:
+    all_mem = db.list_metadata()
+    if not all_mem:
         return
 
     scored: list[tuple[float, str, float]] = []
-    for mem_id, meta in zip(all_mem["ids"], all_mem["metadatas"]):
+    for mem_id, meta in all_mem:
         if meta.get("superseded_by") or meta.get("supersedes") or meta.get("pending_review"):
             continue
         importance   = float(meta.get("importance", 0.5))

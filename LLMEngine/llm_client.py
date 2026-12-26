@@ -52,8 +52,8 @@ import LLMEngine.workers.extraction_worker as extraction_worker
 import LLMEngine.workers.chunk_summary_worker as chunk_summary_worker
 import LLMEngine.workers.reflection_worker as reflection_worker
 import LLMEngine.llm_request_lock as llm_request_lock
-import MemoryManagement.working_memory.memory_lifecycle as working_memory_lifecycle
-import MemoryManagement.episodic_memory.memory_lifecycle as episodic_memory_lifecycle
+import MemoryManagement.working_memory.working_memory_lifecycle as working_memory_lifecycle
+import MemoryManagement.episodic_memory.episodic_memory_lifecycle as episodic_memory_lifecycle
 import Database.sessions.active_sessions_db_client as active_sessions_db_client
 
 # Configure logging once for the process before other components initialize

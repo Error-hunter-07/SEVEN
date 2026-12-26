@@ -10,14 +10,15 @@ from __future__ import annotations
 import threading
 
 from Database.chroma_db import semantic_memory_db
-from VectorDBClient.VectorClient import VectorDBClient
+from VectorDBClient.vector_db_client import VectorDBClient
 
-from MemoryManagement.semantic_memory import memory_lifecycle, promotion
+from MemoryManagement.semantic_memory import semantic_memory_lifecycle as memory_lifecycle
+from MemoryManagement.semantic_memory import memory_promotion_policy as promotion
 import SessionManager.session_memory_tracker as session_memory_tracker
 from GlobalHelpers.logger import get_logger
 
-from .fact_comparison import Claim, Decision, candidates, compare
-from .write_identity import execution_id
+from .fact_matcher import Claim, Decision, candidates, compare_facts
+from .memory_write_context import execution_id
 
 log = get_logger(__name__)
 _write_lock = threading.RLock()
@@ -62,11 +63,11 @@ class SemanticMemory:
             return None
 
         text = text.strip()
-        if not promotion.eligible(text, source):
+        if not promotion.is_eligible_for_promotion(text, source):
             return None
 
         if self._db.count() > memory_lifecycle.MAX_MEMORIES:
-            memory_lifecycle._prune(self._db)
+            memory_lifecycle.prune(self._db)
 
         fields = {k: str(fact[k]) if fact.get(k) is not None else "" for k in
                   ("subject", "attribute", "unit", "period", "scope", "value")}
@@ -80,7 +81,7 @@ class SemanticMemory:
                 return row["id"]
             if meta.get("superseded_by") or meta.get("pending_review"):
                 continue
-            decision = compare(Claim(row["text"], meta), incoming)
+            decision = compare_facts(Claim(row["text"], meta), incoming)
             if decision == Decision.SAME:
                 saved = self._db.update(id=row["id"], metadata={
                     "access_count": int(meta.get("access_count", 0)) + 1,
@@ -137,6 +138,9 @@ class SemanticMemory:
             rows.append(row)
             memory_id = row["metadata"].get("supersedes")
         return rows
+
+    def is_available(self) -> bool:
+        return self._db is not None
 
     def delete(self, memory_id: str) -> bool:
         if self._db is None:
@@ -213,15 +217,6 @@ class SemanticMemory:
         """
         if self._db is None or not ids:
             return []
-        if not hasattr(self._db, "get_many"):
-            # Backend doesn't support batch fetch (e.g. a test double) —
-            # fall back to one get() per id.
-            results = []
-            for mem_id in ids:
-                r = self._db.get(mem_id)
-                if r is not None:
-                    results.append(r)
-            return results
         return self._db.get_many(ids)
 
     def retrieve_as_text(

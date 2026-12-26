@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 
-from VectorDBClient.VectorClient import VectorDBClient
+from VectorDBClient.vector_db_client import VectorDBClient
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -149,11 +149,25 @@ class ChromaClient(VectorDBClient):
             log.error("get_by_metadata error: %s", e, exc_info=True)
             return []
 
+    def list_metadata(self) -> list[tuple[str, dict]]:
+        rows = self._collection.get(include=["metadatas"])
+        return list(zip(rows["ids"], rows["metadatas"]))
+
+    def update_metadata(self, id: str, metadata: dict) -> bool:
+        try:
+            self._collection.update(ids=[id], metadatas=[self._sanitise(metadata)])
+            return True
+        except Exception:
+            log.exception("Could not update metadata for %s", id)
+            return False
+
     def update(self, id: str, text: str | None = None, metadata: dict | None = None) -> bool:
         existing = self.get(id)
         if existing is None:
             log.warning("update: id '%s' not found.", id)
             return False
+        if text is None and metadata:
+            return self.update_metadata(id, metadata)
         new_text     = (text or existing["text"]).strip()
         merged_meta  = {**existing["metadata"], **(metadata or {})}
         try:

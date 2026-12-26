@@ -4,7 +4,7 @@ Runtime/background_process.py
 Owns launch configuration for the BACKGROUND mini-LLM (role="background")
 — a small, CPU-only model dedicated to semantic-memory extraction
 (MemoryManagement/semantic_memory/memory_extractor.py) and episodic/
-chunk summarization (MemoryManagement/episodic_memory/summarizer.py,
+chunk summarization (MemoryManagement/episodic_memory/episode_summarizer.py,
 LLMEngine/workers/chunk_summary_worker.py), so that work stops competing with
 the main chat model for the same GPU-resident llama-server slot.
 

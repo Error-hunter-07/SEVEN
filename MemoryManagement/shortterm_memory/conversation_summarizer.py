@@ -1,5 +1,5 @@
 """
-MemoryManagement/shortterm_memory/summarizer.py
+MemoryManagement/shortterm_memory/conversation_summarizer.py
 
 Compiles the scratchpad's structured state into a formatted text block
 for injection into the system prompt. Pure string formatting — no LLM

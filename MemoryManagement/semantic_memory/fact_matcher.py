@@ -1,4 +1,4 @@
-"""Use vector similarity to find candidates, then compare the claims themselves."""
+"""Use vector similarity to find candidates, then compare_facts the claims themselves."""
 import re
 from dataclasses import dataclass
 from enum import Enum
@@ -43,7 +43,7 @@ class Claim:
         return " ".join(_NUMBER.sub("#", text).split())
 
 
-def compare(old, new):
+def compare_facts(old, new):
     a, b = old.meta, new.meta
     left, right = normalize(old.text), normalize(new.text)
     if any(x and y and x != y for x, y in zip(old.identity, new.identity)):
@@ -73,8 +73,4 @@ def compare(old, new):
 
 
 def candidates(db, text):
-    # Older vector backends only expose a nearest-neighbour lookup.
-    if callable(getattr(type(db), "search", None)):
-        return [r for r in db.search(text, k=12) if r["score"] <= 0.35]
-    hit = db.find_duplicate(text, threshold=0.35)
-    return [hit] if hit else []
+    return [row for row in db.search(text, k=12) if row["score"] <= 0.35]

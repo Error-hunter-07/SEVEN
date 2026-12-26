@@ -167,7 +167,7 @@ class ProcessManager:
             # operation_proposer.py, KnowledgeGraph/entity_extractor.py,
             # SessionManager/session_lifecycle.py, MemoryManagement/
             # semantic_memory/memory_extractor.py, and both calls in
-            # MemoryManagement/episodic_memory/summarizer.py) — all of
+            # MemoryManagement/episodic_memory/episode_summarizer.py) — all of
             # them expecting it to suppress chain-of-thought, and all of
             # them silently no-ops until now. On a thinking-capable model
             # (e.g. Qwen3-family), that means background/extraction

@@ -58,25 +58,25 @@ def test_tool_registry_is_well_formed():
 
 def test_semantic_memory_dedup_and_polarity_with_fake_backend(monkeypatch):
     from unittest.mock import Mock
-    from MemoryManagement.semantic_memory import semantic_memory as module
+    from MemoryManagement.semantic_memory import semantic_memory_store as module
 
     backend = Mock()
     backend.count.return_value = 0
-    backend.find_duplicate.return_value = None
+    backend.search.return_value = []
     backend.add.return_value = True
     memory = module.SemanticMemory.__new__(module.SemanticMemory)
     memory._db = backend
     monkeypatch.setattr(module.session_memory_tracker, "record", lambda _: None)
     first = memory.store("User enjoys hiking", category="preferences", polarity="positive")
     assert first and backend.add.call_count == 1
-    backend.find_duplicate.return_value = {
+    candidate = {"score": 0.15,
         "id": first, "text": "User enjoys hiking",
         "metadata": {"category": "preferences", "polarity": "positive", "access_count": 0},
     }
     # Exercise the paraphrase path without claiming to test embedding similarity.
-    backend.find_duplicate.side_effect = [None, backend.find_duplicate.return_value]
+    backend.search.return_value = [candidate]
     second = memory.store("User avoids hiking", category="preferences", polarity="negative")
     assert second and second != first
-    backend.find_duplicate.side_effect = [backend.find_duplicate.return_value]
+    candidate["score"] = 0.01
     assert memory.store("User enjoys hiking", category="preferences", polarity="positive") == first
     backend.update.assert_called()

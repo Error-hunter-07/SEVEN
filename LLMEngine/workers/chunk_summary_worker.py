@@ -7,7 +7,7 @@ from LLMEngine.workers import durable_jobs_worker as durable_jobs
 from Database.jobs import chunk_receipts_db_client
 from MemoryManagement.episodic_memory import chunk_persistence
 import LLMEngine.workers.reflection_worker as reflection_worker
-import MemoryManagement.episodic_memory.summarizer as summarizer
+import MemoryManagement.episodic_memory.episode_summarizer as summarizer
 
 
 def queue_chunk(session_id, turns, *, reflect=False, goal=None, last_error=None, turn_count=0):

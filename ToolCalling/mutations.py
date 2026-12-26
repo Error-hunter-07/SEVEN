@@ -3,7 +3,7 @@ import json
 from Database import local_db
 from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
 from ToolCalling.results import ToolResult, failure
-from MemoryManagement.semantic_memory import promotion
+from MemoryManagement.semantic_memory import memory_promotion_policy as promotion
 
 WORKING = "add_scratchpad_memory_update"
 SEMANTIC = "store_semantic_memory"
@@ -15,7 +15,7 @@ def execute(turn_id, call, invoke):
     if previous:
         return previous["result"] or ToolResult("unknown", "Check interrupted write before retrying.").encode()
 
-    if name == SEMANTIC and not promotion.explicit_request(turns.get_turn_query(turn_id)):
+    if name == SEMANTIC and not promotion.is_explicit_request(turns.get_turn_query(turn_id)):
         result = failure("SCOPE", "Direct semantic saves require an explicit long-term memory request.")
     elif name == WORKING:
         try:
@@ -28,7 +28,7 @@ def execute(turn_id, call, invoke):
         except Rejected as exc:
             result = exc.result
     else:
-        from MemoryManagement.semantic_memory.write_identity import execution_id
+        from MemoryManagement.semantic_memory.memory_write_context import execution_id
         token = execution_id.set(key)
         try:
             result = invoke(call)
