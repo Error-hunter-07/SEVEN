@@ -16,6 +16,7 @@ All tool results are truncated to 2000 chars to prevent prompt overflow.
 """
 
 import json
+from .argument_validator import normalize
 from . import tool_execution_service
 from .tool_result import ToolResult, failure
 from .tool_call_parser import parse_tool_calls
@@ -43,14 +44,20 @@ def execute_tool_calls(
         if allowed_tool_names is not None and call.get("tool") not in allowed_tool_names:
             return failure("DENIED", "Tool unavailable during planning.").encode()
         args = call.get("arguments")
-        if call.get("invalid_arguments") or not isinstance(args, dict):
+        if call.get("invalid_arguments"):
             return _run_call(call)
         try:
+            tool = registry.get_tool(call.get("tool"))
+            if tool:
+                args = normalize(tool, args)
+                call = dict(call, arguments=args)
             key = (call.get("tool"), json.dumps(args, sort_keys=True, allow_nan=False))
         except (TypeError, ValueError):
             return failure("INVALID_ARGUMENTS", "Invalid tool arguments.").encode()
         if key not in seen:
             tool = registry.get_tool(call.get("tool"))
+            if tool and tool.execution_policy and not turn_id:
+                return failure("MISSING_TURN", "A recorded turn is required.").encode()
             if turn_id and tool and tool.execution_policy:
                 seen[key] = tool_execution_service.execute(turn_id, call, _invoke, tool.execution_policy)
             else:
@@ -76,6 +83,9 @@ def execute_tool_calls(
             "invalid_arguments": args is None,
         })
 
+    ids = [c["call_id"] for c in api_calls]
+    if any(not isinstance(i, str) or not i for i in ids) or len(ids) != len(set(ids)):
+        raise ValueError("Missing or duplicate native call ID")
     for call in api_calls:
         result_str = execute_once(call)
         if call.get("call_id"):

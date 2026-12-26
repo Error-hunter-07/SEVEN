@@ -1,5 +1,7 @@
 """Own service startup and graceful shutdown for the local application."""
 from contextlib import contextmanager
+from SessionManager.session_ownership import exclusive_owner
+from SessionManager.session_generator import generate_universal_session_id
 
 from Database import chroma_db, local_db
 from GlobalHelpers.logger import configure_logging, get_logger
@@ -18,6 +20,12 @@ log = get_logger(__name__)
 @contextmanager
 def application():
     """Keep both model servers available until the last session flush."""
+    with exclusive_owner(), _running_application() as service:
+        yield service
+
+
+@contextmanager
+def _running_application():
     configure_logging()
     local_db.initialize()
     chroma_db.start()
@@ -25,6 +33,7 @@ def application():
     try:
         if chroma_db.wait_for_chroma(timeout=120):
             semantic_memory.attach_backend(chroma_db.semantic_memory_db)
+            semantic_memory.recover()
             semantic_memory_lifecycle.start(chroma_db.semantic_memory_db)
         else:
             log.warning("Vector storage unavailable. Memory jobs may need a retry.")
@@ -34,17 +43,28 @@ def application():
         chunk_summary_worker.start()
         reflection_worker.start()
         chunk_summary_worker.flush_and_wait(timeout=5)
-        on_session_start(main.session_id)
-        service = AgentTurnService(main.session_id)
-        try:
-            working_memory_lifecycle.start()
-            episodic_memory_lifecycle.start()
-            yield service
-        finally:
-            _flush_session(service)
+        service = AgentTurnService(generate_universal_session_id())
+        with service.context.bind():
+            handler = on_session_start(service.session_id)
+            try:
+                working_memory_lifecycle.start()
+                episodic_memory_lifecycle.start()
+                yield service
+            finally:
+                try:
+                    _flush_session(service)
+                finally:
+                    if handler is not None:
+                        import logging
+                        logging.getLogger().removeHandler(handler)
+                        handler.close()
     finally:
         try:
-            main.stop_from_cli()
+            from LLMEngine.workers import durable_jobs_worker
+            try:
+                durable_jobs_worker.stop_all()
+            finally:
+                main.stop_from_cli()
         finally:
             background_process.stop_if_running()
 

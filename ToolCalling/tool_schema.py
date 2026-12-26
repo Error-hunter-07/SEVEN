@@ -36,7 +36,7 @@ def _annotation_schema(annotation):
 def build_tool_schema(parameters: dict, func=None) -> dict:
     """Build a schema from callable annotations, with description fallback."""
     if not parameters:
-        return {"type": "object", "properties": {}}
+        return {"type": "object", "properties": {}, "additionalProperties": False}
 
     signature = None
     type_hints = {}
@@ -87,4 +87,4 @@ def build_tool_schema(parameters: dict, func=None) -> dict:
             )
         ]
 
-    return {"type": "object", "properties": properties, "required": required}
+    return {"type": "object", "properties": properties, "additionalProperties": False, "required": required}

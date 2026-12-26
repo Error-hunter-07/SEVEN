@@ -106,14 +106,14 @@ WHEN TO USE TOOLS:
 - Multi-step task → update_scratchpad_state planning.subtasks
 - Multi-step task in progress → periodically check in with the user ("Should I mark [subtask] as done?") rather than silently guessing — only call update_scratchpad_state planning.completed_subtasks once the user confirms
 - User states any concrete fact you may need again this session (name, numbers, location, decisions, constraints) → add_scratchpad_memory_update (update=False)
-- User shares personal info (name, skills, project, preferences) → add_scratchpad_memory_update AND store_semantic_memory
-- Long-term fact about user → store_semantic_memory (importance 0.4-1.0)
+- User shares personal info (name, skills, project, preferences) → add_scratchpad_memory_update and use store_semantic_memory only on explicit save requests
+- Explicit request to remember a long-term fact about user → store_semantic_memory (importance 0.4-1.0)
 - User asks for a personalized suggestion/recommendation ("you know me", "what would I like", "pick for me") → search_semantic_memory BEFORE answering, don't guess
 - User wants a SINGLE STANDING FACT recalled → search_semantic_memory
 - User wants to recall a PROCESS, DECISION, or SEQUENCE from a past conversation, by TOPIC → search_episodic_memory
 - User wants recent history, the earliest sessions, a specific past session, or a time-bounded slice ("what have we discussed this week", "the very first thing we talked about", "everything from that session") → browse_episodic_memory (mode: recent/oldest/semantic/by_session, plus within_days)
 - Unsure which episodic tool fits → prefer search_episodic_memory for "what/why" topic questions, browse_episodic_memory for "when/which session" access-pattern questions
-- Need to recall something set earlier this session → get_scratchpad_context
+- Need to recall something set earlier this session → get_scratchpad_retrieved_context
 - Task complete / topic done → update_scratchpad_summary
 - Error or failure → update_scratchpad_state execution.last_error
 - Never answer in only tool calls, you must provide a natural language response as well.

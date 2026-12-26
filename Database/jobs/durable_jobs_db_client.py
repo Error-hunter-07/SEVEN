@@ -9,8 +9,7 @@ from Database.jobs import chunk_receipts_db_client
 
 def enqueue_job(kind, payload, job_id=None):
     job_id = job_id or uuid.uuid4().hex
-    conn = local_db.get_connection()
-    with conn:
+    with local_db.join_transaction() as conn:
         conn.execute(
             "INSERT INTO durable_jobs(id,kind,payload,available,created) VALUES(?,?,?,?,?) "
             "ON CONFLICT(id) DO NOTHING",
@@ -105,7 +104,7 @@ def complete_job(job_id, owner, kind):
 
 def count_pending_jobs(kind):
     return local_db.get_connection().execute(
-        "SELECT count(*) FROM durable_jobs WHERE kind=? AND state NOT IN ('done','dead')", (kind,)
+        "SELECT count(*) FROM durable_jobs WHERE kind=? AND state NOT IN ('done','dead','recovered')", (kind,)
     ).fetchone()[0]
 
 
@@ -122,3 +121,29 @@ def requeue_dead_job(job_id):
         return bool(conn.execute("""UPDATE durable_jobs SET state='pending', attempts=0,
             available=?, error=NULL WHERE id=? AND state='dead'""",
             (time.time(), job_id)).rowcount)
+
+
+def blocking_session_jobs(session_id):
+    return bool(local_db.get_connection().execute("""
+        SELECT 1 FROM durable_jobs WHERE json_extract(payload,'$.session_id')=?
+        AND ((kind='chunk' AND state NOT IN ('done','dead','recovered'))
+          OR (kind='extraction' AND state!='done')) LIMIT 1""", (session_id,)).fetchone())
+
+
+def retire_failed_chunks(session_id):
+    local_db.get_connection().execute("""
+        UPDATE durable_jobs SET state='recovered', payload='{}'
+        WHERE kind='chunk' AND state='dead' AND json_extract(payload,'$.session_id')=?""",
+        (session_id,))
+
+
+def dead_jobs(kind=None):
+    return [dict(r) for r in local_db.get_connection().execute("""
+        SELECT id,kind,error,attempts FROM durable_jobs
+        WHERE state='dead' AND (? IS NULL OR kind=?) ORDER BY created""", (kind, kind))]
+
+
+def created_at(job_id):
+    row = local_db.get_connection().execute(
+        "SELECT created FROM durable_jobs WHERE id=?", (job_id,)).fetchone()
+    return row[0] if row else None

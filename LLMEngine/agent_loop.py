@@ -7,7 +7,7 @@ batches execute per task; the final text-only call after the fifth batch can
 summarize results but cannot request more tools.
 """
 
-import json
+from ToolCalling.argument_validator import signature
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
@@ -36,6 +36,7 @@ class AgentLoopResult:
     iteration_limit_reached: bool = False
     tool_names: list[str] = field(default_factory=list)
     status: str = "completed"
+    finish_reason: str | None = None
 
 
 class CompletionProvider(Protocol):
@@ -54,6 +55,7 @@ def run_agent_loop(
     execute_tools: ToolExecutor,
     on_progress: Callable[[AgentProgress], None] | None = None,
     max_iterations: int = MAX_TOOL_ITERATIONS_PER_TASK,
+    explicit_memory: bool = False,
 ) -> AgentLoopResult:
     """Run a task until the model stops requesting tools or the cap is hit.
 
@@ -89,16 +91,31 @@ def run_agent_loop(
         # The first decision is a planning-only phase: the model can write a
         # structured scratchpad plan but cannot execute task tools yet.
         planning_phase = iteration == 1
+        save_phase = explicit_memory and iteration == 2
+        allowed = PLANNING_TOOL_NAMES if planning_phase else None
+        if save_phase:
+            working_messages.append({"role": "user", "content": (
+                "The original request explicitly asked for long-term memory. "
+                "Use store_semantic_memory for the requested lasting fact if clear and eligible. "
+                "If uncertain, ask for clarification. Do not claim success without a receipt."
+            )})
         response = complete(
             working_messages,
             use_tools=True,
-            allowed_tool_names=PLANNING_TOOL_NAMES if planning_phase else None,
+            allowed_tool_names=allowed,
         )
         text = response.get("text") or ""
         native_calls = response.get("native_calls") or []
         tag_calls = parse_tool_calls(text) if text else []
 
+        if response.get("finish_reason") == "length":
+            native_calls = tag_calls = []
+            if "<tool_call" in text or "<|tool_call" in text:
+                text = "The response was truncated. No further tool actions were executed."
         if not native_calls and not tag_calls:
+            if (planning_phase and explicit_memory and max_iterations > 1 and text.strip()
+                    and response.get("finish_reason") != "length"):
+                continue
             final_text = strip_tool_call_tags(text or "").strip()
             if not final_text:
                 final_text = "I couldn't determine a completed response for this task."
@@ -106,16 +123,17 @@ def run_agent_loop(
             history_messages.append(assistant_message)
             # A length stop or empty response cannot establish completion.
             status = "partial" if response.get("finish_reason") == "length" else "complete"
-            if not text.strip():
+            if not strip_tool_call_tags(text).strip() and response.get("finish_reason") != "length":
                 status = "failed"
             notify(AgentProgress(tool_iterations, status, "Response " + status))
             return AgentLoopResult(
                 final_text, history_messages, tool_iterations,
                 tool_names=executed_tool_names, status=status if status != "complete" else "completed",
+                finish_reason=response.get("finish_reason"),
             )
 
-        signatures = [json.dumps(c, sort_keys=True, default=str) for c in native_calls + tag_calls]
-        if total_calls + len(signatures) > 12 or any(calls_seen[sig] >= 2 for sig in signatures):
+        signatures = [signature(c) for c in native_calls + tag_calls]
+        if total_calls + len(signatures) > 12 or any(n > 2 for n in (calls_seen + Counter(signatures)).values()):
             # Stop before dispatching a repeated or over-budget batch.
             message = "I stopped because the tool execution budget was reached. Some work may remain."
             history_messages.append({"role": "assistant", "content": message})
@@ -136,7 +154,7 @@ def run_agent_loop(
         tool_results = execute_tools(
             text=text,
             native_tool_calls=native_calls,
-            allowed_tool_names=PLANNING_TOOL_NAMES if planning_phase else None,
+            allowed_tool_names=allowed,
         )
         # Transport IDs are opaque. Classify by the actual native IDs.
         native_ids = {call.get("id", "") for call in native_calls}
@@ -228,7 +246,7 @@ def run_agent_loop(
             ))
             return AgentLoopResult(
                 final_text, history_messages, tool_iterations, True,
-                executed_tool_names,
+                executed_tool_names, "partial",
             )
 
     # The loop always returns from the completion or limit branches above.

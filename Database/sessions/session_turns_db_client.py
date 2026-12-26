@@ -2,10 +2,10 @@
 from Database import local_db
 
 
-def insert_turn(session_id, question, answer):
-    local_db.get_connection().execute("""INSERT INTO session_turns
-        SELECT session_id, turn_count, ?, ? FROM active_sessions WHERE session_id=?""",
-        (question, answer, session_id))
+def insert_turn(session_id, question, answer, turn_id=None):
+    local_db.get_connection().execute("""INSERT INTO session_turns(session_id,number,question,answer,turn_id)
+        SELECT session_id, turn_count, ?, ?, ? FROM active_sessions WHERE session_id=?""",
+        (question, answer, turn_id, session_id))
 
 
 def get_turns(session_id):

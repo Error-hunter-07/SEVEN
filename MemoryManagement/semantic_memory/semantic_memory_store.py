@@ -18,7 +18,9 @@ from GlobalHelpers.logger import get_logger
 
 from Database.memory import memory_reviews_db_client
 from .fact_matcher import Claim, Decision, candidates, compare_facts
-from .memory_write_context import execution_id
+from Database.memory import semantic_write_operations_db_client as journal
+from .memory_write_context import execution_id, source_time
+import time
 
 log = get_logger(__name__)
 _write_lock = threading.RLock()
@@ -56,12 +58,23 @@ class SemanticMemory:
         if not promotion.is_eligible_for_promotion(text, source):
             return None
 
+        key = execution_id.get()
+        if key:
+            prior = journal.get(key)
+            if prior:
+                return self._apply(prior)
+            # Legacy stable IDs may already be historical. Never reactivate them.
+            existing = self._db.get(key)
+            if existing:
+                return key if existing["text"] == text else None
+
         if self._db.count() > memory_lifecycle.MAX_MEMORIES:
             memory_lifecycle.prune(self._db)
 
         fields = {k: str(fact[k]) if fact.get(k) is not None else "" for k in
                   ("subject", "attribute", "unit", "period", "scope", "value")}
         fields.update(category=category, polarity=polarity, correction=fact.get("correction") is True)
+        fields["source_time"] = source_time.get() or time.time()
         incoming = Claim(text, fields)
         corrections = []
         review = False
@@ -74,14 +87,19 @@ class SemanticMemory:
                 continue
             decision = compare_facts(Claim(row["text"], meta), incoming)
             if decision == Decision.SAME:
-                saved = self._db.update(id=row["id"], metadata={
+                patch = {
                     "access_count": int(meta.get("access_count", 0)) + 1,
                     "last_accessed": VectorDBClient.now_iso(),
                     "importance": max(float(meta.get("importance", 0.5)), importance),
-                })
-                return row["id"] if saved else None
+                }
+                if key:
+                    return self._apply(journal.prepare(key, row["id"], {"patch": patch}))
+                return row["id"] if self._db.update(id=row["id"], metadata=patch) else None
             if decision == Decision.CORRECTION:
-                corrections.append(row["id"])
+                if meta.get("source_time", 0) > fields["source_time"]:
+                    decision = Decision.REVIEW
+                else:
+                    corrections.append(row["id"])
             if decision == Decision.REVIEW:
                 review = True
                 review_candidates.append(row["id"])
@@ -90,10 +108,7 @@ class SemanticMemory:
         previous = corrections[0] if corrections and not review else ""
         mem_id = execution_id.get() or VectorDBClient.new_id()
         now    = VectorDBClient.now_iso()
-        success = self._db.add(
-            id=mem_id,
-            text=text,
-            metadata={
+        metadata = {
                 "importance":    importance,
                 **fields,
                 "supersedes": previous,
@@ -103,23 +118,68 @@ class SemanticMemory:
                 "decay_cycles_applied": 0,
                 "last_accessed": now,
                 "access_count":  0,
-            },
-        )
-        if not success:
-            return None
-        if previous and not self._db.update(id=previous, metadata={"superseded_by": mem_id}):
-            # Do not acknowledge an incomplete correction.
-            self._db.delete(mem_id)
-            return None
-        if review:
-            # Preserve candidate references for the future idle-time review UI.
-            memory_reviews_db_client.add_review(mem_id, review_candidates + corrections)
-        if not review:
-            if session_id:
-                session_memory_tracker.record(mem_id, session_id)
+            }
+        from GlobalHelpers.logger import get_session_id
+        plan = dict(text=text, metadata=metadata, candidates=review_candidates + corrections,
+                    session=session_id or get_session_id())
+        return self._apply(journal.prepare(key or mem_id, mem_id, plan))
+
+    def _apply(self, operation):
+        target = operation["memory_id"]
+        plan = operation["plan"]
+        if operation["status"] == "done":
+            return target
+        if "patch" in plan:
+            if not self._db.update(id=target, metadata=plan["patch"]):
+                return None
+        else:
+            meta = plan["metadata"]
+            row = self._db.get(target)
+            if not row:
+                if not self._db.add(id=target, text=plan["text"], metadata=meta):
+                    return None
+                row = self._db.get(target)
+            if not row or row["text"] != plan["text"]:
+                return None
+            previous = meta["supersedes"]
+            if previous:
+                old = self._db.get(previous)
+                if (not old or target == previous or row["metadata"].get("superseded_by")
+                        or old["metadata"].get("superseded_by") not in (None, "", target)):
+                    return None
+                if not self._db.update(id=previous, metadata={"superseded_by": target}):
+                    return None
+            if meta["pending_review"]:
+                memory_reviews_db_client.add_review(target, plan["candidates"])
+            elif plan["session"] != "no-session":
+                session_memory_tracker.record(target, plan["session"])
             else:
-                session_memory_tracker.record(mem_id)
-        return mem_id
+                session_memory_tracker.record(target)
+        journal.complete(operation["operation_id"])
+        return target
+
+    def recover(self):
+        with _write_lock:
+            for operation in journal.pending():
+                try:
+                    if not self._apply(operation):
+                        log.warning("Unresolved semantic operation %s", operation["operation_id"])
+                except Exception:
+                    log.exception("Semantic reconciliation failed")
+
+    def integrity_issues(self):
+        records = dict(self._db.list_metadata())
+        issues = set()
+        for origin in records:
+            seen = set()
+            current = origin
+            while current:
+                if current in seen or current not in records:
+                    issues.add((origin, "cycle" if current in seen else "missing target"))
+                    break
+                seen.add(current)
+                current = records[current].get("superseded_by")
+        return sorted(issues)
 
     def pending_reviews(self):
         """Expose unresolved candidates without presenting them as current facts."""
@@ -228,7 +288,11 @@ class SemanticMemory:
         Same as retrieve() but returns a formatted string ready to inject
         into the system prompt (used by memory_retriever.py).
         """
-        memories = self.retrieve(query=query, k=k, min_importance=min_importance, category=category, update_access=False)   # never write during prompt building
+        try:
+            memories = self.retrieve(query=query, k=k, min_importance=min_importance, category=category, update_access=False)
+        except RuntimeError:
+            log.exception("Optional evidence unavailable")
+            return ""   # never write during prompt building
 
         RELEVANCE_THRESHOLD = 0.5
         

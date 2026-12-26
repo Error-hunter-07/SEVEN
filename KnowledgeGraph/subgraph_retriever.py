@@ -101,7 +101,7 @@ def _bfs(seed_ids, max_hops, max_nodes):
             break
 
         next_frontier = []
-        while frontier:
+        while frontier and len(visited_nodes) < max_nodes:
             nid = frontier.popleft()
 
             # Visit node (skip if already visited or not in graph)
@@ -135,7 +135,8 @@ def _bfs(seed_ids, max_hops, max_nodes):
         if len(visited_nodes) < max_nodes:
             frontier = deque(next_frontier)
 
-    return visited_nodes, list(visited_edges.values())
+    return visited_nodes, [e for e in visited_edges.values()
+                           if e["source_id"] in visited_nodes and e["target_id"] in visited_nodes]
 
 
 # Internal: format subgraph as text for LLM prompt
@@ -201,7 +202,7 @@ def fetch_subgraph(resolved):
     if not valid:
         return Subgraph()
 
-    seed_ids = {r.node_id for r in valid}
+    seed_ids = list(dict.fromkeys(r.node_id for r in valid))[:SUBGRAPH_MAX_NODES]
     new_ids = {r.node_id for r in valid if r.is_new}
 
     nodes, edges = _bfs(seed_ids, SUBGRAPH_MAX_HOPS, SUBGRAPH_MAX_NODES)
@@ -210,7 +211,7 @@ def fetch_subgraph(resolved):
     return Subgraph(
         nodes=nodes,
         edges=edges,
-        seed_ids=seed_ids,
+        seed_ids=set(seed_ids),
         new_ids=new_ids,
         text=text,
     )

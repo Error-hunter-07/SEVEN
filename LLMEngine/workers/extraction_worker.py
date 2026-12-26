@@ -8,8 +8,13 @@ def _process(payload, job_id):
     # Older installations may still have single-turn jobs awaiting replay.
     turns = payload["turns"] if "turns" in payload else [payload["turn"]]
     # Replay uses the persisted origin even if the worker has no session context.
-    extract_and_store_batch([tuple(turn) for turn in turns], strict=True,
-                            session_id=payload.get("session_id"), job_id=job_id)
+    from MemoryManagement.semantic_memory.memory_write_context import source_time
+    token = source_time.set(jobs.created_at(job_id))
+    try:
+        extract_and_store_batch([tuple(turn) for turn in turns], strict=True,
+                                session_id=payload.get("session_id"), job_id=job_id)
+    finally:
+        source_time.reset(token)
 
 
 def queue_turn(session_id: str, user_message: str, assistant_activity: str) -> None:

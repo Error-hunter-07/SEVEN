@@ -56,10 +56,10 @@ def recover_stale_sessions(current_session_id: str) -> None:
     for stale in stale_sessions:
         try:
             from Database.jobs import durable_jobs_db_client
-            if durable_jobs_db_client.has_pending_session_jobs("chunk", stale["session_id"]):
+            if durable_jobs_db_client.blocking_session_jobs(stale["session_id"]):
                 log.warning("Deferring recovery of %s until its chunks finish.", stale["session_id"])
                 continue
-            finalize_crashed_session(stale)
+            finalize_crashed_session(active_sessions_db_client.recovery_snapshot(stale["session_id"]))
         except Exception:
             log.exception(
                 "Failed to finalize crashed session %s (non-fatal).",

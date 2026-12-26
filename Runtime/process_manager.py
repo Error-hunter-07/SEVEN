@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 from typing import Optional, TextIO
-import SessionManager.session_generator as session_generator
+
 from Runtime.health_check import wait_until_ready
 from GlobalHelpers.logger import get_logger
 
@@ -105,21 +105,6 @@ class ProcessManager:
         self.log_file: Optional[TextIO] = None
 
         self.alive = False
-
-        # Session identity belongs only to the main model — background
-        # roles are LLM subprocesses with no session of their own.
-        # Generating an ID for every role caused a spurious second
-        # "Session id generated" log line and, more importantly, meant
-        # get_session_id() could return the wrong ID if called on the
-        # wrong instance. Python 3.14 changed threading/import ordering
-        # in ways that made this double-init surface more reliably.
-        if self.role == "main":
-            self.session_id = session_generator.generate_universal_session_id()
-            log.info("Session id generated: %s", self.session_id)
-        else:
-            self.session_id = None
-
-        # CHANGED: Mark as initialised so repeated __init__ calls are no-ops.
         self._initialised = True
 
     # PROCESS LIFECYCLE
@@ -287,29 +272,21 @@ class ProcessManager:
         return wait_until_ready(port=self.port, timeout=timeout)
 
     def start_for_client(self) -> None:
-        self.start()
-        # A launched process is usable only after its health endpoint responds.
-        if not self.wait_until_ready(timeout=120):
+        import socket
+        if self.is_alive():
+            return
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", self.port))
+        try:
+            self.start()
+            if not self.wait_until_ready(timeout=120) or not self.is_alive():
+                raise RuntimeError(f"{self.role} model failed readiness checks")
+        except BaseException:
             self.stop()
-            raise RuntimeError(f"{self.role} model failed readiness checks")
+            raise
 
     def stop_from_cli(self) -> None:
         self.stop()
-
-    def get_session_id(self) -> str:
-        """Returns this process's session ID.
-
-        Only the main role has a session ID. Calling this on any other
-        role is a programming error — raises RuntimeError rather than
-        silently returning None, which would propagate a null session_id
-        into DB writes and produce hard-to-debug empty-string foreign keys.
-        """
-        if self.session_id is None:
-            raise RuntimeError(
-                f"get_session_id() called on role={self.role!r} — only the "
-                f"'main' role owns a session ID. This is a programming error."
-            )
-        return self.session_id
 
     @staticmethod
     def get_instance(role: str = "main") -> 'ProcessManager':
@@ -325,34 +302,14 @@ class ProcessManager:
 
 
 def bootstrap_all_models() -> 'ProcessManager':
-    """
-    Starts both model roles this app uses and returns the main model's
-    ProcessManager (the one callers actually need to hang onto — e.g.
-    for .session_id — since the background role is fire-and-forget).
+    """Do not release queued work before the configured servers are ready."""
+    from Runtime import main_process, background_process
 
-    MODULARITY: Runtime/main_process.py and Runtime/background_process.py
-    each own their role's launch configuration (model path, port,
-    context size, GPU layers, thread count) and sequencing — this
-    function just wires the two together in the right order:
-      1. Main model starts and BLOCKS until ready (the user is waiting
-         on this one directly).
-      2. Background model starts on a daemon thread and does NOT block
-         (see Runtime/background_process.py — it's fine for it to still
-         be loading when the first chat turn happens; nothing needs it
-         until the first extraction/summarization call).
-
-    NOTE ON IMPORT DIRECTION: main_process.py and background_process.py
-    both import ProcessManager FROM this module (they need the class to
-    build their role's instance), so this module can't import them back
-    at module load time without creating a circular import. The imports
-    below are deliberately deferred to inside this function — by the
-    time this function is actually CALLED (from Runtime/application.py's
-    bootstrap block), this module has already finished loading, so the
-    cycle isn't a problem at call time, only at import time.
-    """
-    import Runtime.main_process as main_process
-    import Runtime.background_process as background_process
-
-    main_pm = main_process.start_blocking()
-    background_process.start_nonblocking()
-    return main_pm
+    main = main_process.start_blocking()
+    try:
+        if background_process.is_configured():
+            background_process.get_or_create().start_for_client()
+        return main
+    except BaseException:
+        main.stop()
+        raise

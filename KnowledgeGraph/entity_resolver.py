@@ -124,6 +124,8 @@ def _best_keyword_match(entity):
 
     best_node, best_score = None, 0.0
     for node in candidates.values():
+        if node["type"].casefold() != entity.type.casefold():
+            continue
         score = _keyword_score(entity, node)
         if score > best_score:
             best_score = score
@@ -225,7 +227,7 @@ def _resolve_one(entity, planned_node_id=None):
     if not new_id:
         # Race condition: another process may have created the node
         existing = kg.get_node_by_name(entity.name)
-        if existing:
+        if existing and existing["type"].casefold() == entity.type.casefold():
             _apply_side_effects(entity, existing, False)
             return ResolutionResult(
                 entity=entity, node_id=existing["id"], is_new=False,

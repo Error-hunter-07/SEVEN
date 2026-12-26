@@ -5,11 +5,11 @@ import pytest
 def test_completion_contract(monkeypatch):
     from LLMEngine import llama_cpp_client as adapter
     response = Mock()
-    response.json.return_value = {"choices": [{"message": {"content": None, "tool_calls": [{"id": "x"}]},
+    response.json.return_value = {"choices": [{"message": {"content": None, "tool_calls": [{"id": "x", "function": {"name": "sample"}}]},
                                                "finish_reason": "tool_calls"}], "usage": {"total_tokens": 12}}
     monkeypatch.setattr(adapter.requests, "post", Mock(return_value=response))
     result = adapter.client.complete({})
-    assert result.tool_calls == [{"id": "x"}] and result.finish_reason == "tool_calls"
+    assert result.tool_calls == [{"id": "x", "function": {"name": "sample"}}] and result.finish_reason == "tool_calls"
     assert result.usage["total_tokens"] == 12
     response.json.return_value = {"choices": []}
     with pytest.raises(adapter.CompletionError):

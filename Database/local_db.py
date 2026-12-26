@@ -692,6 +692,9 @@ def _ensure_session_turns_schema(conn: sqlite3.Connection) -> None:
             PRIMARY KEY(session_id, number)
         );
     """)
+    if "turn_id" not in {r[1] for r in conn.execute("PRAGMA table_info(session_turns)")}:
+        conn.execute("ALTER TABLE session_turns ADD COLUMN turn_id TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS session_turn_identity ON session_turns(turn_id)")
 
 
 def _ensure_session_finalizations_schema(conn: sqlite3.Connection) -> None:
@@ -724,6 +727,13 @@ def _ensure_job_results_schema(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS job_results (
         job_id TEXT PRIMARY KEY, result TEXT NOT NULL
     )""")
+
+
+def _ensure_semantic_write_operations_schema(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS semantic_write_operations (
+        operation_id TEXT PRIMARY KEY, memory_id TEXT NOT NULL, plan TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
 
 
 def _ensure_schema() -> None:
@@ -762,6 +772,7 @@ def _ensure_schema() -> None:
                 ("chunk_receipts", _ensure_chunk_receipts_schema),
                 ("memory_reviews", _ensure_memory_reviews_schema),
                 ("job_results", _ensure_job_results_schema),
+                ("semantic_write_operations", _ensure_semantic_write_operations_schema),
             ):
                 try:
                     fn(conn)

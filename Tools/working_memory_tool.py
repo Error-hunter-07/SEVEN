@@ -18,7 +18,7 @@ NOT directly exposed to the LLM via the tool registry.
 import json
 from Database.local_db import after_commit
 import Database.memory.working_memory_db_client as working_memory_db_client
-import Runtime.process_manager as process_manager
+from GlobalHelpers.logger import get_session_id
 import Tools.scratchpad_tool as scratchpad_tool
 from GlobalHelpers.logger import get_logger
 
@@ -26,7 +26,10 @@ log = get_logger(__name__)
 
 
 def _get_session_id():
-    return process_manager.ProcessManager.get_instance().get_session_id()
+    sid = get_session_id()
+    if sid == "no-session":
+        raise RuntimeError("No active session")
+    return sid
 
 
 def insert_working_memory(memory_type, key, value, priority=0.5,relevance=0.5, source=None, tags=None):
@@ -103,8 +106,8 @@ def add_scratchpad_memory_update_flat(memory_type, key=None, value=None,
             return failure("INSERT_FAILED", "Working memory insert failed.", True)
 
     def record_update():
-        from MemoryManagement.shortterm_memory.scratchpad import scratchpad
-        scratchpad.add_memory_update(memory_type, str(value), update)
+        from MemoryManagement.shortterm_memory.scratchpad import active_pad
+        active_pad.get().add_memory_update(memory_type, str(value), update)
         scratchpad_tool.add_scratchpad_tool_output(
             "add_scratchpad_memory_update", f"Saved working memory ID: {result}")
 

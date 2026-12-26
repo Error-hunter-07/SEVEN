@@ -302,17 +302,7 @@ def _parse_response(
             "_parse_response: JSON decode failed for session=%s: %s\nraw: %s",
             session_id, e, raw[:300],
         )
-        repaired = _try_repair_json(raw)
-        if repaired is not None:
-            log.info(
-                "_parse_response: JSON repair succeeded for session=%s.",
-                session_id,
-            )
-            parsed = repaired
-        else:
-            # Invalid output must remain retryable; acknowledging an empty
-            # extraction would permanently skip this session.
-            raise ValueError("Invalid graph extraction JSON") from e
+        raise ValueError("Invalid graph extraction JSON") from e
 
     if not isinstance(parsed, dict):
         log.warning(
@@ -322,16 +312,30 @@ def _parse_response(
         # A wrong JSON shape is a failed extraction, never an empty success.
         return None
 
-    raw_entities  = parsed.get("entities")           or []
-    raw_relations = parsed.get("candidate_relations") or []
+    raw_entities = parsed.get("entities")
+    raw_relations = parsed.get("candidate_relations")
 
     if not isinstance(raw_entities, list) or not isinstance(raw_relations, list):
         return None
 
+    for item in raw_entities:
+        if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                or item.get("type") not in NODE_TYPES
+                or not isinstance(item.get("aliases", []), list)
+                or any(not isinstance(a, str) for a in item.get("aliases", []))):
+            return None
+    for item in raw_entities + raw_relations:
+        if not isinstance(item, dict):
+            return None
+        confidence = item.get("confidence", 0.5)
+        if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+            return None
     entities            = _parse_entities(raw_entities)
     valid_names         = {e.name for e in entities}
     candidate_relations = _parse_candidate_relations(raw_relations, valid_names)
 
+    if len(entities) != len(raw_entities) or len(candidate_relations) != len(raw_relations):
+        return None
     log.info(
         "_parse_response: session=%s → %d entities, %d candidate_relations.",
         session_id, len(entities), len(candidate_relations),
@@ -449,22 +453,3 @@ def extract_entities_from_bundle(
         return None
 
     return _parse_response(raw, session_id, memory_ids)
-
-def _try_repair_json(raw: str) -> Optional[dict]:
-    """Best-effort recovery for truncated JSON: cut back to the last
-    complete entity object and close open brackets."""
-    import re
-    # find the last complete "}" that closes an entity dict
-    last_close = raw.rfind("}")
-    if last_close == -1:
-        return None
-    candidate = raw[:last_close + 1]
-    # balance brackets
-    opens_sq, closes_sq = candidate.count("["), candidate.count("]")
-    opens_cu, closes_cu = candidate.count("{"), candidate.count("}")
-    candidate += "]" * (opens_sq - closes_sq)
-    candidate += "}" * (opens_cu - closes_cu)
-    try:
-        return json.loads(candidate)
-    except json.JSONDecodeError:
-        return None

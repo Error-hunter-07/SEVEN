@@ -12,6 +12,7 @@ JobHandler = Callable[[dict, str], None]
 log = get_logger(__name__)
 _wake = threading.Condition()
 _workers = {}
+_shutdown = threading.Event()
 _LEASE_SECONDS = 120
 
 
@@ -39,7 +40,7 @@ def _renew(job_id, owner, stopped):
 
 def _run(kind: str, handler: JobHandler):
     owner = uuid.uuid4().hex
-    while True:
+    while not _shutdown.is_set():
         try:
             job = jobs.claim_job(kind, owner, _LEASE_SECONDS)
             if not job:
@@ -79,6 +80,7 @@ def _run(kind: str, handler: JobHandler):
 def start(kind: str, handler: JobHandler) -> None:
     with _wake:
         if kind not in _workers:
+            _shutdown.clear()
             thread = threading.Thread(target=_run, args=(kind, handler), daemon=True,
                                       name=f"Durable-{kind}")
             _workers[kind] = thread
@@ -94,4 +96,12 @@ def flush(kind, timeout=120):
             return False
         with _wake:
             _wake.wait(min(remaining, 1))
-    return True
+    return not jobs.dead_jobs(kind)
+
+
+def stop_all():
+    _shutdown.set()
+    notify_workers()
+    for thread in list(_workers.values()):
+        thread.join()
+    _workers.clear()

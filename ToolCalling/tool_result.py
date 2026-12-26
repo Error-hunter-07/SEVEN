@@ -18,6 +18,9 @@ class ToolResult:
         text = json.dumps(payload, default=str, ensure_ascii=False)
         if len(text) > 2000:
             payload["truncated"] = True
+            for key in ("message", "record_id", "error_code", "status"):
+                if payload[key]:
+                    payload[key] = str(payload[key])[:72]
             payload["data"] = str(self.data)[:1400]
             while len(json.dumps(payload, ensure_ascii=False)) > 2000 and payload["data"]:
                 payload["data"] = payload["data"][:-100]

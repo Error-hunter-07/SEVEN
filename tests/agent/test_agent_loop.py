@@ -58,7 +58,9 @@ def test_loop_never_exceeds_five_iterations_and_final_call_has_no_tools():
             return {"text": "I verified some progress; the full task remains unresolved.", "native_calls": []}
         tool_iterations += 1
         tool_name = "update_scratchpad_state" if tool_iterations == 1 else "search_semantic_memory"
-        return {"text": "", "native_calls": [_call(f"call-{tool_iterations}", tool_name)]}
+        call = _call(f"call-{tool_iterations}", tool_name)
+        call["function"]["arguments"] = {"query": f"topic {tool_iterations}"}
+        return {"text": "", "native_calls": [call]}
 
     def execute_tools(text, native_tool_calls, allowed_tool_names=None):
         return {native_tool_calls[0]["id"]: "evidence"}
@@ -76,15 +78,6 @@ def test_loop_never_exceeds_five_iterations_and_final_call_has_no_tools():
 
 
 def test_scratchpad_records_task_iteration_and_verified_result_summaries(monkeypatch):
-    import tiktoken
-
-    class FakeEncoding:
-        def encode(self, text):
-            return text.split()
-
-    # The scratchpad summarizer imports token_counter; avoid a network fetch
-    # for tiktoken's encoding data in this isolated state test.
-    monkeypatch.setattr(tiktoken, "get_encoding", lambda _name: FakeEncoding())
     from MemoryManagement.shortterm_memory.scratchpad import Scratchpad
 
     scratchpad = Scratchpad()

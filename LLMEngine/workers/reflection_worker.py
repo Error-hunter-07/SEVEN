@@ -272,6 +272,8 @@ def _call_llm(job: _ReflectionJob):
             role    = "background",
             timeout = _REQUEST_TIMEOUT,
         )
+        if response.finish_reason == "length":
+            return None
         raw = response.content.strip()
     except Exception as e:
         log.error("reflection_worker LLM call failed: %s", e, exc_info=True)
@@ -388,12 +390,24 @@ def _write_reflections(session_id: str, directives: list, job_id=None) -> int:
 def _process_job(job: _ReflectionJob, job_id=None) -> None:
     # CHANGED: Failed model calls or writes must reach the durable queue so
     # it can retry them. Stable row IDs make a replay safe for SQLite writes.
-    directives = _call_llm(job)
+    from Database.jobs import job_results_db_client as results
+    from Database import local_db
+    directives = results.get_result(job_id) if job_id else None
+    if directives is None:
+        directives = _call_llm(job)
+        if directives is not None:
+            for item in directives:
+                if (not isinstance(item, dict) or not isinstance(item.get("directive"), str)
+                        or not item["directive"].strip() or item.get("scope", "session") not in _SCOPE_VALUES):
+                    raise ValueError("Malformed directive")
+            if job_id:
+                directives = results.save_result(job_id, directives)
     if directives is None:
         raise RuntimeError("Reflection model unavailable or response invalid")
-    written = _write_reflections(job.session_id, directives, job_id=job_id)
-    if written != len(directives):
-        raise RuntimeError("Reflection write incomplete")
+    with local_db.atomic_transaction():
+        written = _write_reflections(job.session_id, directives, job_id=job_id)
+        if written != len(directives):
+            raise RuntimeError("Reflection write incomplete")
     log.info("Reflection wrote %d directives for session %s.", written, job.session_id)
 
 

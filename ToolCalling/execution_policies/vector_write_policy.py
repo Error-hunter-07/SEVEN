@@ -25,6 +25,12 @@ class VectorWritePolicy:
 
     def reconcile(self, key: str) -> ToolResult:
         from Database import chroma_db
+        from Database.memory import semantic_write_operations_db_client as journal
+        operation = journal.get(key)
+        if operation:
+            if operation["status"] == "done":
+                return ToolResult("succeeded", "Memory verified.", record_id=operation["memory_id"])
+            return ToolResult("unknown", "Semantic operation incomplete.")
         db = chroma_db.semantic_memory_db
         if db is not None and db.get(key):
             return ToolResult("succeeded", "Memory verified.", record_id=key)

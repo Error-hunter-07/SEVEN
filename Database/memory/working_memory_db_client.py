@@ -188,9 +188,9 @@ def update_working_memory(memory_id, key=None, value=None, priority=None, releva
         values.append(_now())
         values.append(memory_id)
         # Tool updates must remain within the owning session.
-        owner_filter = " AND session_id = ?" if session_id else ""
+        owner_filter = " AND session_id = ? AND memory_type = 'working_memory' AND active = 1 AND (expires_at IS NULL OR expires_at > ?)" if session_id else ""
         if session_id:
-            values.append(session_id)
+            values.extend([session_id, _now()])
         cur = conn.execute(
             f"UPDATE working_memory SET {', '.join(fields)} WHERE id = ?{owner_filter}",
             values,
@@ -290,8 +290,8 @@ def get_active_reflections_all_sessions(limit: int = 10, session_id=None) -> lis
                    created_at, updated_at, expires_at, source, tags
             FROM working_memory
             WHERE memory_type = 'reflection'
-              AND (json_extract(value, '$.scope') = 'global'
-                   OR (session_id = ? AND json_extract(value, '$.scope') = 'session'))
+              AND (json_extract(value, '$.scope') IN ('global','user')
+                   OR (session_id = ? AND json_extract(value, '$.scope') IN ('session','project')))
               AND active = 1
               AND (expires_at IS NULL OR expires_at > ?)
             ORDER BY priority DESC, created_at DESC
