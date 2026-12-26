@@ -34,76 +34,15 @@ _chroma_ready = threading.Event()
 
 
 def _make_chroma_client(collection_name: str) -> ChromaClient:
-    """
-    Creates one ChromaClient, with an automatic online-fallback on first
-    run. Two attempts:
-
-      1. Offline (HF_HUB_OFFLINE=1 already set): fast, no network.
-         Succeeds on every run after the first download.
-
-      2. Online fallback: only reached if attempt 1 raises an offline
-         or missing-model error, which only happens when the model has
-         never been downloaded to this machine. We temporarily clear the
-         offline flags, let the download complete, then re-set them so
-         the next startup is offline again.
-
-    Keeping the two-attempt logic here (rather than at module level)
-    means each collection independently handles a partial cache — if
-    somehow only one collection's embedding model is cached, the other
-    can still download without affecting the first.
-    """
-    try:
-        return ChromaClient(
-            collection_name=collection_name,
-            persist_dir=settings.default_persist_dir,
-            embedding_model=settings.default_embedding_model,
-            distance_fn="cosine",
-        )
-    except Exception as first_err:
-        # Distinguish a genuine offline-model-missing error from any
-        # other init failure (e.g. disk full, bad collection name).
-        # huggingface_hub raises OfflineModeIsEnabled; older sentence-
-        # transformers surfaces this as an OSError with "offline" or
-        # "No such file" in the message. We match broadly rather than
-        # importing the specific exception class so this works across
-        # library versions.
-        err_str = str(first_err).lower()
-        is_offline_miss = (
-            "offline" in err_str
-            or "no such file" in err_str
-            or "not found in cache" in err_str
-            or "localentrynotfounderror" in err_str
-            or "offlinemodeenabled" in type(first_err).__name__.lower()
-        )
-        if not is_offline_miss:
-            raise  # not a cache-miss — re-raise immediately
-
-        log.warning(
-            "_make_chroma_client: model not in local cache (%s). "
-            "Falling back to online download — this only happens once.",
-            first_err,
-        )
-        # Temporarily lift offline restriction for the download
-        os.environ.pop("HF_HUB_OFFLINE", None)
-        os.environ.pop("TRANSFORMERS_OFFLINE", None)
-        try:
-            client = ChromaClient(
-                collection_name=collection_name,
-                persist_dir=settings.default_persist_dir,
-                embedding_model=settings.default_embedding_model,
-                distance_fn="cosine",
-            )
-            log.info(
-                "_make_chroma_client: model downloaded successfully. "
-                "All future startups will use the local cache (offline mode)."
-            )
-            return client
-        finally:
-            # Always re-enable offline mode, whether the download
-            # succeeded or failed — don't leave the process in an
-            # unintended online state.
-            os.environ["HF_HUB_OFFLINE"] = "1"
-            os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    # Keep device and download policy local to the embedding model. Mutating
+    # CUDA or offline variables here would affect inference subprocesses too.
+    return ChromaClient(
+        collection_name=collection_name,
+        persist_dir=settings.default_persist_dir,
+        embedding_model=settings.default_embedding_model,
+        distance_fn="cosine",
+        local_files_only=os.getenv("SEVEN_ALLOW_MODEL_DOWNLOAD", "0") != "1",
+    )
 
 
 def _init_chroma():
@@ -138,25 +77,10 @@ def start():
 
 
 def _configure_embeddings():
-    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    # Chroma telemetry and model cache configuration do not require changing
+    # GPU visibility. The embedding function explicitly selects CPU.
     os.environ["ANONYMIZED_TELEMETRY"] = "FALSE"
     os.environ["CHROMA_ANONYMIZED_TELEMETRY"] = "FALSE"
-
-    _base = os.path.dirname(os.path.abspath(__file__))
-    _project_root = os.path.dirname(_base)
-    _cache = os.path.join(_project_root, ".cache", "st")
-    os.makedirs(_cache, exist_ok=True)
-    os.environ["SENTENCE_TRANSFORMERS_HOME"] = _cache
-    os.environ["HF_HOME"] = _cache
-
-    # Configure offline mode before importing the embedding library.
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ["TRANSFORMERS_OFFLINE"] = "1"
-
-    # Suppress progress bars and noisy logs from sentence-transformers /
-    # transformers. Set before any import of those libraries.
-    logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
-    logging.getLogger("transformers").setLevel(logging.WARNING)
 
 
 def wait_for_chroma(timeout: float = 120.0) -> bool:

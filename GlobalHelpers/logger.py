@@ -91,6 +91,18 @@ def _build_root_handlers():
         h.addFilter(_SessionFilter())
     return [app_handler, error_handler, console_handler]
 
+class ProductionFilter(logging.Filter):
+    """Suppress free-form messages and exception details in production logs."""
+    def filter(self, record):
+        # Existing messages can contain prompts, tool output or memories.
+        record.msg = "Event from %s"
+        record.args = (record.name,)
+        record.exc_info = None
+        record.exc_text = None
+        record.stack_info = None
+        return True
+
+
 _configured = False
 
 def configure_logging(level=logging.DEBUG):
@@ -99,7 +111,10 @@ def configure_logging(level=logging.DEBUG):
         return
     root = logging.getLogger()
     root.setLevel(level)
+    production = os.getenv("SEVEN_LOG_MODE", "development").lower() == "production"
     for h in _build_root_handlers():
+        if production:
+            h.addFilter(ProductionFilter())
         root.addHandler(h)
     _configured = True
 
@@ -113,6 +128,8 @@ def attach_session_file_handler(session_id: str) -> RotatingFileHandler:
     handler.setLevel(logging.DEBUG)
     handler.setFormatter(_formatter)
     handler.addFilter(_SessionFilter())
+    if os.getenv("SEVEN_LOG_MODE", "development").lower() == "production":
+        handler.addFilter(ProductionFilter())
     logging.getLogger().addHandler(handler)
     return handler
 
