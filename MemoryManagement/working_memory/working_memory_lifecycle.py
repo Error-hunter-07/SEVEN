@@ -25,5 +25,5 @@ def prune_expired_working_memory() -> int:
 
 def start() -> None:
     """Call once at process startup, alongside the existing semantic
-    memory lifecycle start (see llm_client.py's bootstrap block)."""
+    memory lifecycle start (see Runtime/application.py's bootstrap block)."""
     prune_expired_working_memory()

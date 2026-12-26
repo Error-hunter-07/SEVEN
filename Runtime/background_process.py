@@ -146,10 +146,6 @@ def stop_if_running() -> None:
     raising, since callers (LLMEngine/cli.py's shutdown path) shouldn't
     need to know whether the background model was actually running.
 
-    Without this, LLMEngine/cli.py's shutdown sequence — which only
-    knows about the "main" role via LLMEngine.llm_client.process_manager
-    — would stop the main llama-server but leave the background one
-    running as an orphaned subprocess after the app exits.
     """
     try:
         pm = ProcessManager.get_instance(role="background")

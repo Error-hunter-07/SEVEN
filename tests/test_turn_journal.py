@@ -5,7 +5,7 @@ from unittest.mock import Mock
 def test_timeout_and_resume_never_repeat_insert(monkeypatch):
     from Database import local_db
     from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
-    from LLMEngine import turn_recovery
+    from LLMEngine import agent_turn_recovery, agent_turn_service
     from ToolCalling import tool_executor as executor
     from Tools import working_memory_tool
 
@@ -19,11 +19,11 @@ def test_timeout_and_resume_never_repeat_insert(monkeypatch):
         assert execute(native_tool_calls=[call]) == result
         raise TimeoutError
 
-    answer = turn_recovery.run("write-test", "save note", None, interrupted, executor.execute_tool_calls)
+    answer = agent_turn_service.run_recorded_turn("write-test", "save note", None, interrupted, executor.execute_tool_calls)
     assert "/resume" in answer and "succeeded" in answer
     turn = turns.get_interrupted_turn()
     complete = Mock(return_value={"text": "Saved"})
-    assert "succeeded" in turn_recovery.resume_turn(turn["id"], complete, Mock())
+    assert "succeeded" in agent_turn_recovery.resume_turn(turn["id"], complete, Mock())
     assert not complete.call_args.kwargs["use_tools"]
     assert turns.get_interrupted_turn(turn["id"]) is None
     assert local_db.get_connection().execute(

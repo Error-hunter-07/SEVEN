@@ -9,7 +9,6 @@ This class never imports chromadb directly — only VectorDBClient.
 from __future__ import annotations
 import threading
 
-from Database.chroma_db import semantic_memory_db
 from VectorDBClient.vector_db_client import VectorDBClient
 
 from MemoryManagement.semantic_memory import semantic_memory_lifecycle as memory_lifecycle
@@ -27,22 +26,11 @@ _write_lock = threading.RLock()
 class SemanticMemory:
 
     def __init__(self, db: VectorDBClient | None = None):
-        # Allow injecting a different backend (useful for tests)
-        self._db = db or semantic_memory_db
-        self._injected = db is not None
-        # Don't start lifecycle immediately — ChromaDB may still be loading
-        threading.Thread(target=self._start_lifecycle_when_ready, daemon=True).start()
+        self._db = db
 
-    def _start_lifecycle_when_ready(self):
-        import Database.chroma_db as chroma_module
-        ready = chroma_module.wait_for_chroma(timeout=120)
-        if not ready or chroma_module.semantic_memory_db is None:
-            log.warning("ChromaDB never became ready — lifecycle skipped.")
-            return
-        if not self._injected:
-            self._db = chroma_module.semantic_memory_db
-        memory_lifecycle.start(chroma_module.semantic_memory_db)
-    # ---------------------------------------------------------------- write
+    def attach_backend(self, db: VectorDBClient) -> None:
+        """Bind the application backend after embedding initialization."""
+        self._db = db
 
     def store(
         self,

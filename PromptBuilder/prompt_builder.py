@@ -15,7 +15,7 @@ patterns still relies on the LLM choosing to call the tool itself.
 CHANGED (prompt caching): this module no longer combines SYSTEM_PROMPT
 with the retrieved context into one string. SYSTEM_PROMPT is exported as
 a plain constant and set as the system message ONCE per session by
-LLMEngine.llm_client.ask_llm; build_dynamic_context() returns only the
+LLMEngine.agent_turn_service.AgentTurnService.ask; build_dynamic_context() returns only the
 per-turn retrieved/episodic context, which the caller now attaches to
 the current user turn instead. This keeps the system message — and the
 unchanged tail of prior conversation history — byte-identical across

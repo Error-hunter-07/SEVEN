@@ -90,7 +90,6 @@ from GlobalHelpers.logger import get_logger
 log = get_logger(__name__)
 
 DB_DIR = os.environ.get("SEVEN_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-os.makedirs(DB_DIR, exist_ok=True)
 DB_PATH = os.path.join(DB_DIR, "seven_local.db")
 
 _local = threading.local()
@@ -99,6 +98,7 @@ _schema_ready = False
 
 
 def _create_connection() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA foreign_keys=ON;")
@@ -111,6 +111,7 @@ def get_connection() -> sqlite3.Connection:
     if override is not None:
         return override
     if getattr(_local, "conn", None) is None:
+        _ensure_schema()
         _local.conn = _create_connection()
     return _local.conn
 
@@ -833,4 +834,6 @@ def _ensure_schema() -> None:
         _schema_ready = True
 
 
-_ensure_schema()
+def initialize():
+    """Prepare all tables explicitly at application startup."""
+    _ensure_schema()
