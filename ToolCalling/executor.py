@@ -16,6 +16,8 @@ All tool results are truncated to 2000 chars to prevent prompt overflow.
 """
 
 import json
+from . import mutations
+from .results import ToolResult, failure
 from .parser import parse_tool_calls
 from .register import registry
 from GlobalHelpers.logger import get_logger
@@ -26,6 +28,7 @@ def execute_tool_calls(
     text: str = "",
     native_tool_calls: list = None,
     allowed_tool_names: set[str] | frozenset[str] | None = None,
+    turn_id=None,
 ) -> dict:
     """Returns {tool_call_id: result_string} for native calls, so callers
     can feed real tool output back to the model instead of a placeholder."""
@@ -38,16 +41,19 @@ def execute_tool_calls(
 
     def execute_once(call):
         if allowed_tool_names is not None and call.get("tool") not in allowed_tool_names:
-            return f"Tool {call.get('tool')} is unavailable during planning."
+            return failure("DENIED", "Tool unavailable during planning.").encode()
         args = call.get("arguments")
         if call.get("invalid_arguments") or not isinstance(args, dict):
             return _run_call(call)
         try:
             key = (call.get("tool"), json.dumps(args, sort_keys=True, allow_nan=False))
         except (TypeError, ValueError):
-            return "Invalid tool arguments."
+            return failure("INVALID_ARGUMENTS", "Invalid tool arguments.").encode()
         if key not in seen:
-            seen[key] = _run_call(call)
+            if turn_id and call.get("tool") in {mutations.WORKING, mutations.SEMANTIC}:
+                seen[key] = mutations.execute(turn_id, call, _invoke)
+            else:
+                seen[key] = _run_call(call)
         return seen[key]
 
     api_calls = []
@@ -82,21 +88,25 @@ def execute_tool_calls(
 
 
 def _run_call(call: dict) -> str:
+    return _invoke(call).encode()
+
+
+def _invoke(call: dict) -> ToolResult:
     tool_name = call.get("tool")
     if not tool_name:
-        return "No tool name given."
+        return failure("INVALID_TOOL", "No tool name given.")
 
     tool = registry.get_tool(tool_name)
     if tool is None:
         log.warning("Unknown tool: '%s'", tool_name)
-        return f"Unknown tool: {tool_name}"
+        return failure("UNKNOWN_TOOL", f"Unknown tool: {tool_name}")
 
     if call.get("invalid_arguments"):
-        return f"Invalid JSON arguments for {tool_name}."
+        return failure("INVALID_ARGUMENTS", f"Invalid JSON arguments for {tool_name}.")
 
     arguments = call.get("arguments") or {}
     if not isinstance(arguments, dict):
-        return f"Invalid arguments for {tool_name}: expected a JSON object."
+        return failure("INVALID_ARGUMENTS", "Expected a JSON object.")
 
     normalized_args = {
         name: arguments.get(name)
@@ -106,12 +116,16 @@ def _run_call(call: dict) -> str:
 
     try:
         result = tool.func(**normalized_args)
-    except Exception as e:
-        log.exception("Tool '%s' failed with args %s", tool_name, normalized_args)
-        return f"Tool {tool_name} failed: {e}"
+    except (TypeError, ValueError) as exc:
+        return failure("INVALID_ARGUMENTS", f"Tool failed: {exc}")
+    except Exception:
+        log.exception("Tool %s failed", tool_name)
+        return failure("EXECUTION_ERROR", "Tool failed during execution.")
 
-    if result is None:
-        return "Done."
-    if isinstance(result, (dict, list)):
-        return json.dumps(result, default=str)[:2000]
-    return str(result)[:2000]
+    if isinstance(result, ToolResult):
+        return result
+    if result is None or result is False:
+        return failure("OPERATION_FAILED", "Tool did not confirm completion.", retryable=True)
+    if tool_name in {"store_semantic_memory", "add_scratchpad_memory_update"}:
+        return ToolResult("succeeded", "Memory saved.", record_id=str(result))
+    return ToolResult("succeeded", "Completed.", data=result)

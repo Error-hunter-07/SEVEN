@@ -78,6 +78,7 @@ def get_scratchpad_memory():
 def update_scratchpad_summary(summary_text):
     scratchpad.scratchpad.add_conversation_summary(summary_text)
     scratchpad.scratchpad.add_tool_output("update_scratchpad_summary", "Updated scratchpad summary")
+    return True
 
 
 def update_scratchpad_seven_notes(notes):
@@ -171,6 +172,7 @@ def update_scratchpad_state(section, key, value):
     scratchpad.scratchpad.add_tool_output(
         "update_scratchpad_state", f"Updated {section}.{key} = {value}"
     )
+    return True
 
 
 def get_scratchpad_state():

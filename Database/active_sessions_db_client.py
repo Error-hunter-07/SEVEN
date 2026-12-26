@@ -60,7 +60,7 @@ def start_session(session_id):
         return False
 
 
-def heartbeat(session_id):
+def heartbeat(session_id, turn=None):
     """Bumps turn_count by 1 and refreshes last_turn_at. Called after
     every successful assistant turn."""
     conn = local_db.get_connection()
@@ -81,6 +81,10 @@ def heartbeat(session_id):
                 "UPDATE active_sessions SET turn_count = 1, last_turn_at = ? WHERE session_id = ?",
                 (now, session_id),
             )
+        if turn:
+            conn.execute("""INSERT INTO session_turns
+                SELECT session_id, turn_count, ?, ? FROM active_sessions WHERE session_id=?""",
+                         (*turn, session_id))
         conn.commit()
         return True
     except Exception as e:
@@ -129,7 +133,8 @@ def get_chunk_summaries(session_id) -> list:
         row = cur.fetchone()
         if row is None or not row["chunk_summaries"]:
             return []
-        return json.loads(row["chunk_summaries"])
+        return [item["summary"] if isinstance(item, dict) else item
+                for item in json.loads(row["chunk_summaries"])]
     except Exception as e:
         log.error("get_chunk_summaries error: %s", e, exc_info=True)
         return []
@@ -257,6 +262,7 @@ def close_session(session_id):
     conversation backup, which have already served their purpose."""
     conn = local_db.get_connection()
     try:
+        conn.execute("DELETE FROM session_turns WHERE session_id=?", (session_id,))
         conn.execute("DELETE FROM active_sessions WHERE session_id = ?", (session_id,))
         conn.commit()
         return True

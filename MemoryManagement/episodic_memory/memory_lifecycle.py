@@ -103,7 +103,12 @@ def _decay_pass() -> None:
 
 def _merge_batch(batch: list[dict], new_decay_count: int) -> bool:
     try:
+        import uuid
+        from Database import episode_archive
+
         summary_result = summarizer.summarize_merge(batch)
+        if not summary_result:
+            return False
 
         merged_ids = [ep["id"] for ep in batch]
         # CHANGED: field names match episodic_memory_store's row shape
@@ -137,20 +142,21 @@ def _merge_batch(batch: list[dict], new_decay_count: int) -> bool:
             importance=importance,
             decay_count=new_decay_count,
             merged_from=merged_ids,
+            episode_id="merge_" + uuid.uuid5(uuid.NAMESPACE_URL, repr(sorted(merged_ids))).hex,
         )
 
         if new_id is None:
             log.error("Episodic decay: failed to insert merged summary row — leaving source rows intact.")
             return False
 
-        if not episodic_memory_store.delete_episodes(merged_ids):
-            log.error(
-                "Episodic decay: merged row %s inserted but failed to delete %d source rows — "
-                "they'll be picked up again next pass (may cause a duplicate merge; non-fatal).",
-                new_id, len(merged_ids),
-            )
+        replacement = episodic_memory_store.get_episode_by_id(new_id)
+        if not replacement:
             return False
-
+        if (not replacement["summary"].strip()
+                or sorted(replacement["merged_from"] or []) != sorted(merged_ids)
+                or set(replacement["related_semantic_memory_ids"]) != set(related_ids)):
+            return False
+        episode_archive.archive(merged_ids, new_id)
         return True
     except Exception:
         log.exception("Episodic decay: _merge_batch failed (non-fatal, source rows left intact).")

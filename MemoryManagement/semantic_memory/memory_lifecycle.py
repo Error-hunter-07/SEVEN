@@ -67,6 +67,8 @@ def _apply_decay(db) -> None:
     updates: list[tuple[str, float, dict]] = []
 
     for mem_id, meta in zip(all_mem["ids"], all_mem["metadatas"]):
+        if meta.get("superseded_by"):
+            continue
         created_raw = meta.get("created_at", "")
         try:
             created = datetime.fromisoformat(created_raw).replace(tzinfo=timezone.utc)
@@ -74,17 +76,15 @@ def _apply_decay(db) -> None:
             continue  # malformed timestamp — skip silently
 
         age_days = (now - created).days
-        if age_days < DECAY_INTERVAL_DAYS:
-            continue  # too recent — no decay yet
-
+        cycles = max(0, age_days // DECAY_INTERVAL_DAYS)
+        applied = meta.get("decay_cycles_applied")
+        # Old records may already have decayed. Baseline without charging again.
+        if applied is not None and int(applied) >= cycles:
+            continue
+        elapsed = cycles - int(applied) if applied is not None else 0
         current = float(meta.get("importance", 0.5))
-        cycles  = age_days // DECAY_INTERVAL_DAYS
-        decayed = round(current * (DECAY_FACTOR ** cycles), 4)
-
-        if abs(decayed - current) < 0.001:
-            continue  # negligible change — skip the write
-
-        updates.append((mem_id, decayed, meta))
+        decayed = round(current * (DECAY_FACTOR ** elapsed), 4) if elapsed else current
+        updates.append((mem_id, decayed, {"decay_cycles_applied": cycles}))
 
     if not updates:
         log.debug("Decay pass: no memories old enough to decay.")
@@ -111,6 +111,8 @@ def _prune(db) -> None:
 
     scored: list[tuple[float, str, float]] = []
     for mem_id, meta in zip(all_mem["ids"], all_mem["metadatas"]):
+        if meta.get("superseded_by") or meta.get("supersedes") or meta.get("pending_review"):
+            continue
         importance   = float(meta.get("importance", 0.5))
         access_count = int(meta.get("access_count", 0))
         score = (importance * 0.7) + (min(access_count, 10) / 10 * 0.3)

@@ -154,6 +154,7 @@ def run_agent_loop(
             "role": "user",
             "content": (
                 f"Iteration {iteration}/{max_iterations} results are above. "
+                "A failed tool did not confirm success. Never report that action as complete. "
                 "Compare them with the scratchpad plan, update progress only "
                 "when supported by evidence, then either answer if the goal is "
                 "met or choose the next planned action."

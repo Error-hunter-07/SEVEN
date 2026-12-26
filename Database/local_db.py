@@ -132,6 +132,7 @@ class _TransactionConnection:
     def __init__(self, connection):
         self.connection = connection
         self.failed = False
+        self.on_commit = []
 
     def execute(self, *args, **kwargs):
         try:
@@ -152,6 +153,15 @@ class _TransactionConnection:
         self.failed = True
 
 
+def after_commit(callback):
+    """Publish in-memory effects only once the outer SQLite write commits."""
+    transaction = getattr(_local, "override", None)
+    if isinstance(transaction, _TransactionConnection):
+        transaction.on_commit.append(callback)
+    else:
+        callback()
+
+
 @contextmanager
 def atomic_transaction():
     """Group client writes and acknowledgement into one SQLite commit."""
@@ -169,6 +179,11 @@ def atomic_transaction():
     except BaseException:
         conn.rollback()
         raise
+    for callback in transaction.on_commit:
+        try:
+            callback()
+        except Exception:
+            log.exception("Post-commit notification failed")
 
 
 @contextmanager
@@ -231,6 +246,28 @@ def _ensure_active_sessions_schema(conn: sqlite3.Connection) -> None:
     """
     conn.executescript(
         """
+        CREATE TABLE IF NOT EXISTS agent_turns (
+            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, query TEXT NOT NULL,
+            status TEXT NOT NULL, created REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS tool_executions (
+            id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES agent_turns(id),
+            name TEXT NOT NULL, arguments TEXT NOT NULL, status TEXT NOT NULL,
+            result TEXT, created REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS executions_by_turn ON tool_executions(turn_id);
+        CREATE TABLE IF NOT EXISTS episode_archive (
+            episode_id TEXT PRIMARY KEY, replacement TEXT NOT NULL, eligible_after REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS session_turns (
+            session_id TEXT NOT NULL, number INTEGER NOT NULL,
+            question TEXT NOT NULL, answer TEXT NOT NULL,
+            PRIMARY KEY(session_id, number)
+        );
+        CREATE TABLE IF NOT EXISTS session_finalizations (
+            session_id TEXT PRIMARY KEY, stage TEXT NOT NULL, payload TEXT NOT NULL,
+            episode_id TEXT
+        );
         CREATE TABLE IF NOT EXISTS active_sessions (
             session_id                    TEXT PRIMARY KEY,
             started_at                    TEXT NOT NULL,

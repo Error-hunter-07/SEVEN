@@ -1,0 +1,23 @@
+"""Eligibility rules shared by extraction, explicit saves and reflection review."""
+import re
+
+_TEMPORARY = re.compile(
+    r"\b(?:for (?:this|the current) (?:session|task|chat|answer|response|turn|conversation)"
+    r"|just (?:for )?(?:now|today|this once)|today only|temporarily|session.only"
+    r"|do not (?:remember|save|store)|don't (?:remember|save|store)|off the record)\b", re.I)
+_EXPLICIT = re.compile(r"\b(?:remember|memorize|memorise|store|save|keep in mind|make a note)\b", re.I)
+
+
+def temporary(text):
+    return bool(_TEMPORARY.search(text))
+
+
+def explicit_request(query):
+    return bool(_EXPLICIT.search(query)) and not temporary(query)
+
+
+def eligible(text, source, scope="user"):
+    if source not in {"conversation", "llm_tool_call", "reflection_consolidation"}:
+        return False
+    return (scope in {"user", "project"} and bool(text.strip())
+            and not text.rstrip().endswith("?") and not temporary(text))

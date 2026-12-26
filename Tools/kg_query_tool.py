@@ -23,7 +23,7 @@ def query_knowledge_graph_tool(query: str) -> str:
         text = kg_query_service.query_knowledge_graph(query)
     except Exception as e:
         log.error("query_knowledge_graph_tool: error for query=%r: %s", query, e, exc_info=True)
-        text = "Knowledge graph lookup failed."
+        raise
 
     scratchpad_tool.add_scratchpad_tool_output("query_knowledge_graph", text)
     return text

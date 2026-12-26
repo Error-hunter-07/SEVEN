@@ -120,7 +120,7 @@ def get_chunk_receipt(job_id):
     return row["summary"] if row else None
 
 
-def save_chunk_summary(job_id, session_id, summary):
+def save_chunk_summary(job_id, session_id, summary, end=0, size=0):
     conn = local_db.get_connection()
     # Commit the receipt and session update together for safe replay.
     conn.execute("BEGIN IMMEDIATE")
@@ -132,7 +132,11 @@ def save_chunk_summary(job_id, session_id, summary):
             if row is None:
                 raise RuntimeError("Session missing for pending chunk")
             summaries = json.loads(row["chunk_summaries"] or "[]")
-            summaries.append(summary)
+            if end and size:
+                summaries.append({"start": end - size + 1, "end": end, "summary": summary})
+                summaries.sort(key=lambda item: item["start"] if isinstance(item, dict) else 0)
+            else:
+                summaries.append(summary)
             conn.execute("UPDATE active_sessions SET chunk_summaries=? WHERE session_id=?",
                          (json.dumps(summaries), session_id))
             conn.execute("INSERT INTO chunk_receipts VALUES (?,?)", (job_id, summary))

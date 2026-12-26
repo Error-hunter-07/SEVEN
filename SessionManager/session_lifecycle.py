@@ -7,6 +7,7 @@ own modules so each can handle its failures independently of session closure.
 from datetime import datetime, timezone
 
 # Session recovery and reflection review have independent failure handling.
+from SessionManager import session_finalization
 from SessionManager.session_recovery import recover_stale_sessions, render_conversation_snippet
 from SessionManager.reflection_consolidation import consolidate_reflections
 
@@ -30,8 +31,7 @@ def on_session_end(session_id: str) -> None:
     """
     Called when user types /stop, the session exits cleanly, or as the
     shutdown fallback in LLMEngine/cli.py's finally block (Ctrl+C /
-    uncaught exception). Promotes important scratchpad state into
-    semantic memory, writes a structured session summary into working
+    uncaught exception). Writes a structured session summary into working
     memory, and writes an episodic memory row for this session — then
     wipes the scratchpad.
 
@@ -51,53 +51,12 @@ def on_session_end(session_id: str) -> None:
         log.info("on_session_end(%s): session already closed — skipping duplicate call.", session_id)
         return
 
-    # 1. Promote current goal if it exists
+    # Task state belongs in the session narrative. Only reviewed reflections,
+    # explicit saves and semantic extraction can promote a lasting fact.
     goal = scratchpad.get_current_goal()
-    if goal and len(goal) > 10:
-        semantic_memory.store(
-            text=f"User was working on: {goal}",
-            importance=0.75,
-            category="goals",
-            source="session_end"
-        )
-
-    # 2. Promote completed subtasks as experience
     completed_subtasks = scratchpad.get_completed_subtasks()
-
-    for task in completed_subtasks[:3]:
-        if task and len(str(task)) > 5:
-            semantic_memory.store(
-                text=f"User completed task: {task}",
-                importance=0.6,
-                category="experience",
-                source="session_end"
-            )
-
-    # 3. Promote any memory_updates the LLM explicitly set
-    for update in scratchpad.get_memory_updates():
-        # format is "type<insert>:data" or "type<update>:data"
-        if isinstance(update, str) and ":" in update:
-            _, data = update.split(":", 1)
-            if data.strip():
-                semantic_memory.store(
-                    text=data.strip(),
-                    importance=0.65,
-                    category="other",
-                    source="session_end"
-                )
-
-    # 4. Promote last error if it exists (useful for debugging context next session)
     last_error = scratchpad.get_last_error()
-    if last_error:
-        semantic_memory.store(
-            text=f"User encountered an issue last session: {str(last_error)[:200]}",
-            importance=0.5,
-            category="experience",
-            source="session_end"
-        )
 
-    # 5. Always persist a structured session summary into working memory
-    # too, regardless of whether the LLM used the bridge tool mid-session.
     try:
         import Tools.working_memory_tool as working_memory_tool
 
@@ -167,7 +126,7 @@ def on_session_end(session_id: str) -> None:
                 "skipping episodic memory write.",
                 session_id, turn_count,
             )
-            episode_id = None
+            active_sessions_db_client.close_session(session_id)
         else:
             summary_result = episodic_summarizer.summarize_session(
                 goal=goal,
@@ -178,7 +137,9 @@ def on_session_end(session_id: str) -> None:
                 chunk_summaries=chunk_summaries,
             )
 
-            episode_id = episodic_memory_store.insert_episode(
+            conversation_text = "\n\n".join(chunk_summaries) or render_conversation_snippet(
+                active_sessions_db_client.get_full_conversation(session_id))
+            if not session_finalization.finalize(conversation_text,
                 session_id=session_id,
                 title=summary_result["title"],
                 summary=summary_result["summary"],
@@ -189,44 +150,11 @@ def on_session_end(session_id: str) -> None:
                 outcome=None,  # left unset until a real completion signal exists
                 related_semantic_memory_ids=related_semantic_ids,
                 importance=0.5,
-            )
-            if episode_id is None:
-                log.warning("Failed to write episodic memory row for session %s.", session_id)
-            else:
-                # Queue this session for the Knowledge Graph sleep pipeline
-                # BEFORE close_session() deletes active_sessions below —
-                # this is the only remaining place the conversation text
-                # and related_semantic_ids survive past this function.
-                try:
-                    conversation_text = (
-                        "\n\n".join(chunk_summaries) if chunk_summaries
-                        else render_conversation_snippet(
-                            active_sessions_db_client.get_full_conversation(session_id)
-                        )
-                    )
-                    kg_sleep_queue_client.enqueue_session(
-                        session_id=session_id,
-                        episodic_memory_id=episode_id,
-                        semantic_memory_ids=related_semantic_ids,
-                        conversation_text=conversation_text,
-                    )
-                except Exception:
-                    log.exception(
-                        "Failed to enqueue session %s for sleep processing (non-fatal).",
-                        session_id,
-                    )
+            ):
+                return
     except Exception:
-        log.exception("Failed to write episodic memory for session %s.", session_id)
+        log.exception("Retaining session %s for finalization retry.", session_id)
         return
-    # CHANGED: Keep the recovery marker when an episode write fails so its
-    # snapshot survives for the next startup recovery sweep.
-    if episode_id is None and (turn_count >= 2 or goal or completed_subtasks):
-        log.warning("Retaining session %s for recovery after failed episode write.", session_id)
-        return
-    try:
-        active_sessions_db_client.close_session(session_id)
-    except Exception:
-        log.exception("Failed to close active_sessions marker for session %s.", session_id)
 
     # 7. Session-end reflection consolidation: review all reflection rows
     #    written during this session, hard-delete noise, promote high-value

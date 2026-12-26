@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import requests
+from MemoryManagement.semantic_memory import promotion
 
 from MemoryManagement.semantic_memory.semantic_memory import semantic_memory  # FIX 2: singleton
 from GlobalHelpers.logger import get_logger
@@ -32,10 +33,15 @@ Given a conversation snippet, extract 1 to 3 important, self-contained facts abo
 Rules:
 - Write each fact as a single, complete sentence about the user.
 - Only extract facts that would still be useful months later.
+- Use only lasting user statements. Skip session instructions, questions, failed actions and private notes.
 - Skip greetings, filler, one-off commands, and tool call outputs.
 - Do NOT extract facts about yourself (Seven) or general knowledge.
 - Assign an importance score 0.0–1.0 (1.0 = critical identity/preference, 0.5 = moderately useful).
 - Assign a category: one of: identity, education, interests, goals, preferences, experience, relationships, other.
+- For repeated corrections within this batch use the latest explicit value.
+- Include scope (user or project), subject, attribute, value, unit and period.
+  Preserve project names and dates. Use empty strings for unknown fields.
+  Set correction to true only when the user explicitly revises a previous fact.
 - Assign a polarity: "positive" (user likes/wants/prefers), "negative" (user dislikes/opposes/avoids), or "neutral" (factual, no preference signal).
 
 Respond ONLY with a valid JSON array. No explanation, no markdown fences.
@@ -51,7 +57,7 @@ If there is nothing worth remembering, respond with an empty array: []
 
 def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
     """Extract facts from an ordered batch in one model request."""
-    turns = [t for t in turns if t[0] or t[1]]
+    turns = [t for t in turns if t[0] and not promotion.temporary(t[0])]
     if not turns:
         return
 
@@ -69,14 +75,14 @@ def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
     facts = _extract_facts_from_snippet(conversation_snippet, strict=strict)
     for fact in facts:
         memory_text = fact.get("memory", "").strip()
-        if not memory_text:
+        if not promotion.eligible(memory_text, "conversation", fact.get("scope", "user")):
             continue
         stored = semantic_memory.store(
             text=memory_text,
             importance=float(fact.get("importance", 0.5)),
             category=fact.get("category", "other"),
             polarity=fact.get("polarity", "neutral"),
-            source="conversation",
+            source="conversation", fact=fact,
         )
         if strict and stored is None:
             raise RuntimeError("Semantic memory write failed")
@@ -115,77 +121,9 @@ def _extract_facts_from_snippet(conversation_snippet: str, strict=False) -> list
 
 def extract_and_store(user_message: str, assistant_reply: str) -> None:
     """
-    Main entry point. Call this after every assistant turn.
-
-    Args:
-        user_message:    The raw user query for this turn.
-        assistant_reply: The raw assistant response (including tool call tags).
+    Single-turn compatibility entry point.
     """
-    if not user_message and not assistant_reply:
-        return
-
-    facts = _extract_facts(user_message, assistant_reply)
-    if not facts:
-        return
-
-    for fact in facts:
-        memory_text = fact.get("memory", "").strip()
-        importance  = float(fact.get("importance", 0.5))
-        category    = fact.get("category", "other")
-        polarity    = fact.get("polarity", "neutral")
-
-        if not memory_text:
-            continue
-
-        semantic_memory.store(
-            text=memory_text,
-            importance=importance,
-            category=category,
-            polarity=polarity,
-            source="conversation",
-        )
-
-
-def _extract_facts(user_message: str, assistant_reply: str) -> list[dict]:
-    """
-    Calls the local LLM with a focused extraction prompt.
-    Returns a list of {memory, importance, category, polarity} dicts.
-    """
-    conversation_snippet = (
-        f"User: {user_message}\n"
-        f"Assistant: {_strip_tool_calls(assistant_reply)}"
-    )
-
-    try:
-        response = llm_request_lock.post_completion(
-            {
-                "model":       settings.background_llm_model,
-                "messages": [
-                    {"role": "system", "content": _EXTRACTION_SYSTEM},
-                    {"role": "user",   "content": conversation_snippet},
-                ],
-                "temperature": 0.1,   # low temp for precise facts
-                "max_tokens":  512,
-                "chat_template_kwargs": {"enable_thinking": False},
-            },
-            role="background",
-            timeout=30,
-        )
-        response.raise_for_status()
-        raw_text = (
-            response.json()
-            .get("choices", [{}])[0]
-            .get("message", {})
-            .get("content") or "[]"
-        )
-        return _parse_json_array(raw_text)
-
-    except requests.exceptions.RequestException as e:
-        log.error("LLM call failed: %s", e, exc_info=True)
-        return []
-    except Exception:
-        log.exception("Unexpected error in extract_and_store")
-        return []
+    extract_and_store_batch([(user_message, assistant_reply)])
 
 
 def _strip_tool_calls(text: str) -> str:

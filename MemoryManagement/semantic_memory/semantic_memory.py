@@ -12,30 +12,15 @@ import threading
 from Database.chroma_db import semantic_memory_db
 from VectorDBClient.VectorClient import VectorDBClient
 
-from MemoryManagement.semantic_memory import memory_lifecycle
+from MemoryManagement.semantic_memory import memory_lifecycle, promotion
 import SessionManager.session_memory_tracker as session_memory_tracker
 from GlobalHelpers.logger import get_logger
 
+from .fact_comparison import Claim, Decision, candidates, compare
+from .write_identity import execution_id
+
 log = get_logger(__name__)
-
-# ── Negation markers for quick polarity mismatch detection ────────────────────
-_NEGATION_MARKERS = (
-    "not", "n't", "never", "no longer", "stopped", "quit",
-    "dislikes", "dislike", "hates", "hate", "doesn't", "don't", "without"
-)
-
-
-def _has_negation_mismatch(text_a: str, text_b: str) -> bool:
-    """
-    Cheap heuristic guard: if exactly one of the two texts contains a negation
-    marker, treat them as opposites, not paraphrases — never merge.
-    
-    This catches common cases like "likes X" vs "dislikes X" for near-zero cost.
-    Not linguistically bulletproof, but prevents the worst failure mode.
-    """
-    a_neg = any(marker in text_a.lower() for marker in _NEGATION_MARKERS)
-    b_neg = any(marker in text_b.lower() for marker in _NEGATION_MARKERS)
-    return a_neg != b_neg  # True only when they disagree on negation
+_write_lock = threading.RLock()
 
 
 class SemanticMemory:
@@ -65,105 +50,93 @@ class SemanticMemory:
         category: str     = "other",
         polarity: str     = "neutral",
         source: str       = "conversation",
+        fact: dict | None = None,
     ) -> str | None:
-        """
-        Distil and store a single memory fact.
+        """Serialize competing foreground and background corrections."""
+        with _write_lock:
+            return self._store(text, importance, category, polarity, source, fact or {})
 
-        Before inserting, checks for near-duplicates (cosine dist <= 0.08).
-        If one exists, bumps its access_count instead of creating a new entry.
-        
-        Checks for paraphrase-range duplicates (0.08–0.35) and merges only if
-        they have the same category AND polarity AND no negation mismatch.
-
-        Returns the memory id on success, None on failure.
-        """
+    def _store(self, text, importance, category, polarity, source, fact):
         if self._db is None:
             log.warning("store: DB not available.")
             return None
 
         text = text.strip()
-        if not text:
+        if not promotion.eligible(text, source):
             return None
 
-        # overflow guard on every store
-
         if self._db.count() > memory_lifecycle.MAX_MEMORIES:
-            memory_lifecycle._prune(self._db)  
+            memory_lifecycle._prune(self._db)
 
-            
-        # Deduplication check
-        # Stage 1: near-identical (current threshold) → update access count only
-        near_duplicate = self._db.find_duplicate(text, threshold=0.08)
-        if near_duplicate:
-            mem_id   = near_duplicate["id"]
-            old_meta = near_duplicate["metadata"]
-            self._db.update(
-                id=mem_id,
-                metadata={
-                    **old_meta,
-                    "access_count":  int(old_meta.get("access_count", 0)) + 1,
+        fields = {k: str(fact[k]) if fact.get(k) is not None else "" for k in
+                  ("subject", "attribute", "unit", "period", "scope", "value")}
+        fields.update(category=category, polarity=polarity, correction=fact.get("correction") is True)
+        incoming = Claim(text, fields)
+        corrections = []
+        review = False
+        for row in candidates(self._db, text):
+            meta = row["metadata"]
+            if meta.get("pending_review") and row["text"] == text:
+                return row["id"]
+            if meta.get("superseded_by") or meta.get("pending_review"):
+                continue
+            decision = compare(Claim(row["text"], meta), incoming)
+            if decision == Decision.SAME:
+                saved = self._db.update(id=row["id"], metadata={
+                    "access_count": int(meta.get("access_count", 0)) + 1,
                     "last_accessed": VectorDBClient.now_iso(),
-                    # Update importance if the new value is higher
-                    "importance": max(float(old_meta.get("importance", 0.5)), importance),
-                },
-            )
-            log.debug("Dedup hit — updated existing memory: %s", mem_id)
-            return mem_id
-        
-        
-        # Stage 2: paraphrase range (0.08–0.35) → only merge if SAME category, polarity, and no negation mismatch
-        paraphrase_dup = self._db.find_duplicate(text, threshold=0.35)
-        if paraphrase_dup:
-            same_category = paraphrase_dup["metadata"].get("category") == category
-            same_polarity = paraphrase_dup["metadata"].get("polarity", "neutral") == polarity
-            contradicts = _has_negation_mismatch(text, paraphrase_dup["text"])
-            
-            if same_category and same_polarity and not contradicts:
-                # Keep the higher-importance version's text, merge metadata
-                old_importance = float(paraphrase_dup["metadata"].get("importance", 0.5))
-                if importance > old_importance:
-                    # New version is more important — replace text, keep id
-                    self._db.update(
-                        id=paraphrase_dup["id"],
-                        text=text,  # upgrade to better phrasing
-                        metadata={**paraphrase_dup["metadata"], "importance": importance}
-                    )
-                else:
-                    # Old version stays, just bump count
-                    self._db.update(id=paraphrase_dup["id"], metadata={
-                        **paraphrase_dup["metadata"],
-                        "access_count": int(paraphrase_dup["metadata"].get("access_count", 0)) + 1
-                    })
-                return paraphrase_dup["id"]
-            # else: contradicts or mismatch — fall through to "New memory" below
+                    "importance": max(float(meta.get("importance", 0.5)), importance),
+                })
+                return row["id"] if saved else None
+            if decision == Decision.CORRECTION:
+                corrections.append(row["id"])
+            if decision == Decision.REVIEW:
+                review = True
 
-        # New memory
-        mem_id = VectorDBClient.new_id()
+        review = review or len(corrections) > 1
+        previous = corrections[0] if corrections and not review else ""
+        mem_id = execution_id.get() or VectorDBClient.new_id()
         now    = VectorDBClient.now_iso()
         success = self._db.add(
             id=mem_id,
             text=text,
             metadata={
                 "importance":    importance,
-                "category":      category,
-                "polarity":      polarity,
+                **fields,
+                "supersedes": previous,
+                "pending_review": review,
                 "source":        source,
                 "created_at":    now,
+                "decay_cycles_applied": 0,
                 "last_accessed": now,
                 "access_count":  0,
             },
         )
-        if success:
-            log.debug("Stored memory [%s] %s", category, text[:80])
-            # Only genuinely NEW memories get recorded here — the two
-            # dedup paths above return early with an EXISTING id, which
-            # likely already belongs to some earlier episode's
-            # related_semantic_memory_ids, so re-attributing it to
-            # whichever session happened to touch it again would make
-            # that link noisy rather than useful.
+        if not success:
+            return None
+        if previous and not self._db.update(id=previous, metadata={"superseded_by": mem_id}):
+            # Do not acknowledge an incomplete correction.
+            self._db.delete(mem_id)
+            return None
+        if not review:
             session_memory_tracker.record(mem_id)
-            return mem_id
-        return None
+        return mem_id
+
+    def pending_reviews(self):
+        """Expose unresolved candidates without presenting them as current facts."""
+        return self._db.get_by_metadata(where={"pending_review": True}) if self._db else []
+
+    def versions(self, memory_id):
+        """Follow a fact's history from its current version back to its origin."""
+        rows, visited = [], set()
+        while self._db and memory_id and memory_id not in visited:
+            visited.add(memory_id)
+            row = self._db.get(memory_id)
+            if not row:
+                break
+            rows.append(row)
+            memory_id = row["metadata"].get("supersedes")
+        return rows
 
     def delete(self, memory_id: str) -> bool:
         if self._db is None:
@@ -198,7 +171,14 @@ class SemanticMemory:
             return []
 
         where = self._build_where(min_importance, category)
-        results = self._db.search(query=query, k=k, where=where)
+        limit = max(k, 1)
+        while True:
+            hits = self._db.search(query=query, k=limit, where=where)
+            results = [row for row in hits if not row["metadata"].get("superseded_by")
+                       and not row["metadata"].get("pending_review")][:k]
+            if len(results) >= k or len(hits) < limit:
+                break
+            limit *= 2
 
         # FIX 1: Only update access metadata when explicitly requested.
         # Previously this fired on EVERY turn (5 writes per prompt build)
