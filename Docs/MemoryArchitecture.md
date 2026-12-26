@@ -4,7 +4,7 @@ SEVEN implements a six-layer cognitive memory architecture modeled on human memo
 
 The memory system is fully autonomous — facts are extracted, decayed, merged, and pruned without user intervention. The LLM can also explicitly read/write memory via tool calls, but the background workers handle the majority of memory maintenance silently.
 
-![Memory Classification Diagram](Docs/MemoryClassification.png)
+![Memory Classification Diagram](./MemoryClassification.png)
 
 ---
 
@@ -29,7 +29,7 @@ summary                     — free-text narrative summary
 
 The LLM writes to the scratchpad via tool calls (`Tools/scratchpad_tool.py`). On every turn, `PromptBuilder` compiles the scratchpad into a formatted text block and injects it into the prompt as the highest-priority context source.
 
-![Scratchpad](Docs/Scratchpad.png)
+![Scratchpad](./Scratchpad.png)
 
 ### Write path
 
@@ -58,7 +58,7 @@ PromptBuilder.build_dynamic_context()
 | File | Purpose |
 |------|---------|
 | `MemoryManagement/shortterm_memory/scratchpad.py` | `Scratchpad` class and singleton |
-| `MemoryManagement/shortterm_memory/summarizer.py` | `compiled_scratchpad_memory()` — formats state into text |
+| `MemoryManagement/shortterm_memory/conversation_summarizer.py` | `compiled_scratchpad_memory()` — formats state into text |
 | `Tools/scratchpad_tool.py` | LLM-facing tool bridge for reading/writing |
 
 
@@ -93,7 +93,7 @@ working_memory(
 )
 ```
 
-![Working Memory / Reflections](Docs/WorkingMemory%20And%20Reflections.png)
+![Working Memory / Reflections](./WorkingMemory%20And%20Reflections.png)
 
 ### Reflection directives
 
@@ -151,23 +151,23 @@ LLM tool call → working_memory_tool.get_working_memory()
 
 - Created with `expires_at = now + 60 days` (auto-refreshed on every update)
 - Expired rows filtered out of all reads automatically
-- Physical deletion via `MemoryManagement/working_memory/memory_lifecycle.py` at startup
+- Physical deletion via `MemoryManagement/working_memory/working_memory_lifecycle.py` at startup
 - Reflection consolidation at session end: LLM classifies each directive as keep/delete/promote, then hard-deletes noise
 
 ### Key constants
 
 | Constant | Value | Location |
 |----------|-------|----------|
-| `WORKING_MEMORY_TTL_DAYS` | 60 | `Database/working_memory_db_client.py:52` |
-| `MAX_REFLECTION_DIRECTIVES` | 5 | `PromptBuilder/prompt_builder.py:64` |
-| `_MIN_REFLECTIONS_TO_CONSOLIDATE` | 2 | `SessionManager/session_lifecycle.py:52` |
+| `WORKING_MEMORY_TTL_DAYS` | 60 | `Database/memory/working_memory_db_client.py` |
+| `MAX_REFLECTION_DIRECTIVES` | 5 | `PromptBuilder/prompt_builder.py` |
+| `_MIN_REFLECTIONS_TO_CONSOLIDATE` | 2 | `SessionManager/reflection_consolidation.py` |
 
 ### Key files
 
 | File | Purpose |
 |------|---------|
-| `Database/working_memory_db_client.py` | All CRUD operations |
-| `MemoryManagement/working_memory/memory_lifecycle.py` | TTL expiry pruning |
+| `Database/memory/working_memory_db_client.py` | All CRUD operations |
+| `MemoryManagement/working_memory/working_memory_lifecycle.py` | TTL expiry pruning |
 | `Tools/working_memory_tool.py` | LLM-facing tool bridge |
 | `LLMEngine/workers/reflection_worker.py` | Background reflection generation |
 
@@ -203,7 +203,7 @@ Long-term memory of past conversation sessions — what was discussed, decided, 
 
 Embedded document text: `title + "\n" + summary`
 
-![Episodic Memory](./Docs/EpisodicMemory.png)
+![Episodic Memory](./EpisodicMemory.png)
 
 ### Write path
 
@@ -220,14 +220,14 @@ Crash recovery:
 
 Rolling chunk summaries:
   chunk_summary_worker → summarizer.summarize_chunk()
-    → active_sessions_db_client.append_chunk_summary()
+    → active_sessions_db_client.append_chunk_range()
     (accumulated, used at session end)
 
 Decay merge:
   memory_lifecycle._merge_batch()
     → summarizer.summarize_merge()
     → insert_episode() with higher decay_count
-    → delete_episodes() on source rows
+    → verify the replacement and archive sources for at least 30 days
 ```
 
 ### Read path
@@ -267,18 +267,18 @@ PromptBuilder:
 
 | Constant | Value | Location |
 |----------|-------|----------|
-| `BATCH_SIZE` | 20 | `MemoryManagement/episodic_memory/memory_lifecycle.py:42` |
-| `MAX_DECAY_LEVEL_SCANNED` | 6 | `MemoryManagement/episodic_memory/memory_lifecycle.py:48` |
-| `MAX_FACTS_PER_EPISODE` | 5 | `Tools/episodic_memory_tool.py:33` |
-| Passive seed cap | 2 episodes | `SessionManager/session_lifecycle.py:212` |
+| `BATCH_SIZE` | 20 | `MemoryManagement/episodic_memory/episodic_memory_lifecycle.py` |
+| `MAX_DECAY_LEVEL_SCANNED` | 6 | `MemoryManagement/episodic_memory/episodic_memory_lifecycle.py` |
+| `MAX_FACTS_PER_EPISODE` | 5 | `Tools/episodic_memory_tool.py` |
+| Passive seed cap | 2 episodes | `SessionManager/session_lifecycle.py` |
 
 ### Key files
 
 | File | Purpose |
 |------|---------|
 | `MemoryManagement/episodic_memory/episodic_memory_store.py` | ChromaDB CRUD + filtered retrieval |
-| `MemoryManagement/episodic_memory/summarizer.py` | All LLM-based summarization (4 entry points) |
-| `MemoryManagement/episodic_memory/memory_lifecycle.py` | Decay-by-summarization |
+| `MemoryManagement/episodic_memory/episode_summarizer.py` | All LLM-based summarization (4 entry points) |
+| `MemoryManagement/episodic_memory/episodic_memory_lifecycle.py` | Decay-by-summarization |
 | `LLMEngine/episodic_trigger.py` | Deterministic regex recall trigger |
 | `Tools/episodic_memory_tool.py` | LLM-facing tool bridge |
 
@@ -303,16 +303,14 @@ Long-term, durable single facts about the user — identity, preferences, skills
   "access_count": int
 }
 ```
-![SemanticMemory](./Docs/SemanticMemory.png)
+![SemanticMemory](./SemanticMemory.png)
 
 ### Deduplication
 
-The `store()` method has a two-stage deduplication pipeline:
-
-1. **Near-identical** (cosine distance ≤ 0.08): bumps `access_count`, does NOT create a new entry
-2. **Paraphrase range** (0.08–0.35): merges only if SAME category AND SAME polarity AND no negation mismatch
-
-Negation detection prevents merging "User likes Python" with "User dislikes Python".
+Vector search supplies candidates to `fact_matcher.py`. The comparison considers
+subject, attribute, scope, period, numbers and polarity. Equivalent facts reinforce
+an existing record. Corrections link the new and superseded records. Ambiguous
+changes can be held for review. Ordinary recall excludes superseded and pending records.
 
 ### Write path
 
@@ -324,10 +322,6 @@ Automatic extraction (every five turns or a partial batch at shutdown or restart
 
 LLM tool call:
   Tools/semantic_memory_tool.py → semantic_memory.store()
-
-Session-end promotions:
-  session_lifecycle → semantic_memory.store()
-  (goals, completed subtasks, memory updates, errors)
 
 Reflection consolidation promotion:
   session_lifecycle → semantic_memory.store()
@@ -354,10 +348,10 @@ Session start seed:
 ### Lifecycle
 
 - Created with initial `importance` from LLM extraction (0.0–1.0)
-- Decay: `DECAY_FACTOR = 0.98` per 30-day cycle
+- Each newly elapsed 30-day interval applies `DECAY_FACTOR = 0.98` once.
   - Formula: `new_importance = current × (0.98 ^ cycles)` where `cycles = age_days // 30`
 - Pruning:
-  - Pass 1: delete anything with `importance < 0.15` unconditionally
+  - Pass 1: remove eligible records with `importance < 0.15`, preserving version history and review candidates
   - Pass 2: if count > 500, delete lowest-scored until 400
   - Score formula: `(importance × 0.7) + (min(access_count, 10) / 10 × 0.3)`
 
@@ -365,21 +359,21 @@ Session start seed:
 
 | Constant | Value | Location |
 |----------|-------|----------|
-| `MAX_MEMORIES` | 500 | `MemoryManagement/semantic_memory/memory_lifecycle.py:25` |
-| `PRUNE_TARGET` | 400 | `MemoryManagement/semantic_memory/memory_lifecycle.py:26` |
-| `DECAY_FACTOR` | 0.98 | `MemoryManagement/semantic_memory/memory_lifecycle.py:27` |
-| `DECAY_INTERVAL_DAYS` | 30 | `MemoryManagement/semantic_memory/memory_lifecycle.py:28` |
-| `MIN_IMPORTANCE` | 0.15 | `MemoryManagement/semantic_memory/memory_lifecycle.py:29` |
-| `RELEVANCE_THRESHOLD` | 0.5 | `MemoryManagement/semantic_memory/semantic_memory.py:260` |
-| `MAX_SNIPPET_CHARS` | 6000 | `MemoryManagement/semantic_memory/memory_extractor.py:69` |
+| `MAX_MEMORIES` | 500 | `MemoryManagement/semantic_memory/semantic_memory_lifecycle.py` |
+| `PRUNE_TARGET` | 400 | `MemoryManagement/semantic_memory/semantic_memory_lifecycle.py` |
+| `DECAY_FACTOR` | 0.98 | `MemoryManagement/semantic_memory/semantic_memory_lifecycle.py` |
+| `DECAY_INTERVAL_DAYS` | 30 | `MemoryManagement/semantic_memory/semantic_memory_lifecycle.py` |
+| `MIN_IMPORTANCE` | 0.15 | `MemoryManagement/semantic_memory/semantic_memory_lifecycle.py` |
+| `RELEVANCE_THRESHOLD` | 0.5 | `MemoryManagement/semantic_memory/semantic_memory_store.py` |
+| `MAX_SNIPPET_CHARS` | 6000 | `MemoryManagement/semantic_memory/memory_extractor.py` |
 
 ### Key files
 
 | File | Purpose |
 |------|---------|
-| `MemoryManagement/semantic_memory/semantic_memory.py` | `SemanticMemory` class (singleton) |
+| `MemoryManagement/semantic_memory/semantic_memory_store.py` | `SemanticMemory` class (singleton) |
 | `MemoryManagement/semantic_memory/memory_extractor.py` | LLM-based fact extraction |
-| `MemoryManagement/semantic_memory/memory_lifecycle.py` | Importance decay + pruning |
+| `MemoryManagement/semantic_memory/semantic_memory_lifecycle.py` | Importance decay + pruning |
 | `LLMEngine/workers/extraction_worker.py` | Background batching worker |
 | `Tools/semantic_memory_tool.py` | LLM-facing tool bridge |
 
@@ -427,7 +421,7 @@ Person, Project, Technology, Organization, Place, Event, Concept
 | mentions | No | One entity references another without a stronger relationship |
 | contradicts | **Yes** | One piece of knowledge conflicts with another |
 
-![KnowledgeGraph](./Docs/KnowledgeGraph.png)
+![KnowledgeGraph](./KnowledgeGraph.png)
 
 ### The Sleep Pipeline
 
@@ -490,15 +484,15 @@ Tier-1 matches (exact identity) bypass RRF, sorted by `graph_prior`. Tier-2 matc
 
 | Constant | Value | Location |
 |----------|-------|----------|
-| `BATCH_SIZE` | 10 | `KnowledgeGraph/constants.py:44` |
-| `MAX_BATCHES_PER_SLEEP` | 20 | `KnowledgeGraph/constants.py:49` |
-| `MIN_ENTITY_CONFIDENCE` | 0.5 | `KnowledgeGraph/constants.py:53` |
-| `MIN_EDGE_CONFIDENCE` | 0.6 | `KnowledgeGraph/constants.py:59` |
-| `MERGE_CONFIDENCE_THRESHOLD` | 0.85 | `KnowledgeGraph/constants.py:66` |
-| `SUBGRAPH_MAX_HOPS` | 1 | `KnowledgeGraph/constants.py:71` |
-| `SUBGRAPH_MAX_NODES` | 15 | `KnowledgeGraph/constants.py:76` |
-| `SUBGRAPH_MAX_EDGES_PER_NODE` | 5 | `KnowledgeGraph/constants.py:79` |
-| `MAX_RETRIES` | 3 | `KnowledgeGraph/constants.py:82` |
+| `BATCH_SIZE` | 10 | `KnowledgeGraph/constants.py` |
+| `MAX_BATCHES_PER_SLEEP` | 20 | `KnowledgeGraph/constants.py` |
+| `MIN_ENTITY_CONFIDENCE` | 0.5 | `KnowledgeGraph/constants.py` |
+| `MIN_EDGE_CONFIDENCE` | 0.6 | `KnowledgeGraph/constants.py` |
+| `MERGE_CONFIDENCE_THRESHOLD` | 0.85 | `KnowledgeGraph/constants.py` |
+| `SUBGRAPH_MAX_HOPS` | 1 | `KnowledgeGraph/constants.py` |
+| `SUBGRAPH_MAX_NODES` | 15 | `KnowledgeGraph/constants.py` |
+| `SUBGRAPH_MAX_EDGES_PER_NODE` | 5 | `KnowledgeGraph/constants.py` |
+| `MAX_RETRIES` | 3 | `KnowledgeGraph/constants.py` |
 
 ### Key files
 
@@ -539,9 +533,9 @@ active_sessions(
 
 ```
 start_session()                → creates row (status='in_progress')
-heartbeat()                    → bumps turn_count + last_turn_at (every turn)
+record_completed_turn()                    → bumps turn_count + last_turn_at (every turn)
 save_full_conversation()       → overwrites raw messages (every turn)
-append_chunk_summary()         → appends rolling summary (every 5 turns)
+append_chunk_range()         → appends rolling summary (every 5 turns)
 append_semantic_memory_id()    → records memory IDs as they're created
 ```
 
@@ -552,10 +546,9 @@ Crash recovery:
   session_recovery.recover_stale_sessions()
     → finds rows still 'in_progress' from previous process
     → finalize_crashed_session()
-      → tries chunk_summaries first
-      → falls back to full_conversation
-      → falls back to related_semantic_memory_ids
-      → creates episodic summary from whatever survived
+      -> resumes saved finalization or reconstructs covered and uncovered turns
+      -> uses the transcript for older snapshots when needed
+      -> stores the interrupted episode before retiring the backup
 
 Clean session end:
   session_lifecycle.on_session_end()
@@ -574,7 +567,7 @@ Clean session end:
 
 | File | Purpose |
 |------|---------|
-| `Database/active_sessions_db_client.py` | All CRUD operations |
+| `Database/sessions/active_sessions_db_client.py` | All CRUD operations |
 | `SessionManager/session_memory_tracker.py` | Persists semantic memory IDs per session |
 | `SessionManager/session_lifecycle.py` | Crash recovery sweep at startup |
 
@@ -618,15 +611,8 @@ Deterministic regex patterns before the LLM sees the message. Patterns: "last ti
 4. Reflection directives            (top 5 cross-session reflections)
 ```
 
-**Token budget**: `LOCAL_CTX_LIMIT = 12000` tokens
-
-**Fallback order when over budget**:
-1. Drop episodic context
-2. Drop reflection directives
-3. Replace semantic retrieval with empty-query fallback
-4. Drop everything
-
----
+`PromptBuilder/token_manager.py` budgets context for each request, reserving response
+and tool space. See [session flow](SessionFlow.md) for the request sequence.
 
 ## Memory Interconnection
 
@@ -648,7 +634,7 @@ Deterministic regex patterns before the LLM sees the message. Patterns: "last ti
                │              │                │
                │  extraction_worker            │
                │  chunk_summary_worker         │ reflection_worker
-               │  session_end_promotions       │
+               │  reviewed_directives          │
                │              │                │
                ▼              ▼                ▼
     ┌──────────┴──────────────┴────────────────┴─────────┐
