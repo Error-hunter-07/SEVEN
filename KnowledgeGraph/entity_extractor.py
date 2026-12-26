@@ -310,23 +310,23 @@ def _parse_response(
             )
             parsed = repaired
         else:
-            log.warning(
-                "_parse_response: JSON repair failed for session=%s.",
-                session_id,
-            )
+            # Invalid output must remain retryable; acknowledging an empty
+            # extraction would permanently skip this session.
+            raise ValueError("Invalid graph extraction JSON") from e
 
     if not isinstance(parsed, dict):
         log.warning(
             "_parse_response: top-level is %s for session=%s.",
             type(parsed).__name__, session_id,
         )
-        return ExtractionResult(session_id=session_id, memory_ids=memory_ids, raw_response=raw)
+        # A wrong JSON shape is a failed extraction, never an empty success.
+        return None
 
     raw_entities  = parsed.get("entities")           or []
     raw_relations = parsed.get("candidate_relations") or []
 
-    if not isinstance(raw_entities,  list): raw_entities  = []
-    if not isinstance(raw_relations, list): raw_relations = []
+    if not isinstance(raw_entities, list) or not isinstance(raw_relations, list):
+        return None
 
     entities            = _parse_entities(raw_entities)
     valid_names         = {e.name for e in entities}
@@ -383,7 +383,11 @@ def extract_entities_from_bundle(
         memory_ids.append(bundle.episodic_memory_id)
     memory_ids.extend(bundle.semantic_memory_ids)
 
-    user_content = build_entity_extraction_user_from_bundle(bundle)
+    from GlobalHelpers.background_budget import bound_evidence
+    # Graph extraction uses the main server, whose configured context is larger.
+    from Runtime.main_process import CTX_SIZE
+    user_content = bound_evidence(build_entity_extraction_user_from_bundle(bundle),
+                                  context_tokens=CTX_SIZE, output_tokens=ENTITY_EXTRACTION_MAX_TOKENS)
 
     log.info(
         "extract_entities_from_bundle: session=%s "
@@ -409,6 +413,9 @@ def extract_entities_from_bundle(
             role    = "main",
             timeout = ENTITY_EXTRACTION_TIMEOUT,
         )
+        # Truncated output may be valid-looking JSON with missing evidence.
+        if response.finish_reason == "length":
+            return None
         raw = response.content.strip()
 
         # Adding Retry logs
@@ -439,7 +446,7 @@ def extract_entities_from_bundle(
             "extract_entities_from_bundle: empty LLM response for session=%s.",
             session_id,
         )
-        return ExtractionResult(session_id=session_id, memory_ids=memory_ids, raw_response="")
+        return None
 
     return _parse_response(raw, session_id, memory_ids)
 

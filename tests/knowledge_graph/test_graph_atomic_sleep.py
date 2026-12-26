@@ -17,7 +17,7 @@ def graph_session(monkeypatch):
     entities = [ExtractedEntity(name=n, type="Concept", heading="", confidence=0.9)
                 for n in names]
     bundle = SimpleNamespace(session_id=sid, episodic_memory_id="episode-" + sid,
-                             semantic_memory_ids=[])
+                             semantic_memory_ids=[], semantic_texts=[], episode_text=" ".join(names))
     assert kg_sleep_queue_db_client.enqueue_session(sid, bundle.episodic_memory_id)
     monkeypatch.setattr(sleep, "extract_entities_from_bundle",
                         lambda _: ExtractionResult(entities=entities, session_id=sid))

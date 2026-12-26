@@ -241,7 +241,9 @@ def _build_user_content(job: _ReflectionJob) -> str:
             parts.append(f"  {i}. {s}")
     if job.last_error:
         parts.append(f"Last error: {str(job.last_error)[:300]}")
-    return "\n".join(parts)
+    # Bound long session narratives before the background model call.
+    from GlobalHelpers.background_budget import bound_evidence
+    return bound_evidence("\n".join(parts), output_tokens=600)
 
 
 # ---------------------------------------------------------------------------

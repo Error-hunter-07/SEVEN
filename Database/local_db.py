@@ -86,6 +86,17 @@ def after_commit(callback):
 
 
 @contextmanager
+def join_transaction():
+    """Reuse an existing write transaction for operations owned by a caller."""
+    existing = getattr(_local, "override", None)
+    if isinstance(existing, _TransactionConnection):
+        yield existing
+    else:
+        with atomic_transaction() as conn:
+            yield conn
+
+
+@contextmanager
 def atomic_transaction():
     """Group client writes and acknowledgement into one SQLite commit."""
     if getattr(_local, "override", None) is not None:
@@ -700,6 +711,21 @@ def _ensure_chunk_receipts_schema(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _ensure_memory_reviews_schema(conn):
+    # Store review requests separately so a future UI can resolve them.
+    conn.execute("""CREATE TABLE IF NOT EXISTS memory_reviews (
+        memory_id TEXT PRIMARY KEY, candidate_ids TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+
+
+def _ensure_job_results_schema(conn):
+    # Retain generated outputs before applying them so retries reuse the same facts.
+    conn.execute("""CREATE TABLE IF NOT EXISTS job_results (
+        job_id TEXT PRIMARY KEY, result TEXT NOT NULL
+    )""")
+
+
 def _ensure_schema() -> None:
     """
     Initialize every required table before allowing database clients to run.
@@ -734,6 +760,8 @@ def _ensure_schema() -> None:
                 ("session_turns", _ensure_session_turns_schema),
                 ("session_finalizations", _ensure_session_finalizations_schema),
                 ("chunk_receipts", _ensure_chunk_receipts_schema),
+                ("memory_reviews", _ensure_memory_reviews_schema),
+                ("job_results", _ensure_job_results_schema),
             ):
                 try:
                     fn(conn)

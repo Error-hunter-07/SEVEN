@@ -55,7 +55,7 @@ Example output:
 If there is nothing worth remembering, respond with an empty array: []
 """
 
-def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
+def extract_and_store_batch(turns: list[tuple[str, str]], strict=False, session_id=None, job_id=None) -> None:
     """Extract facts from an ordered batch in one model request."""
     turns = [t for t in turns if t[0] and not promotion.is_temporary_instruction(t[0])]
     if not turns:
@@ -72,18 +72,31 @@ def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
 
     # CHANGED: Durable jobs must distinguish an empty result from a failed
     # request so the queue can retry the latter after a restart.
-    facts = _extract_facts_from_snippet(conversation_snippet, strict=strict)
-    for fact in facts:
+    from Database.jobs import job_results_db_client as results
+    from MemoryManagement.semantic_memory.memory_write_context import execution_id
+    import uuid
+    facts = results.get_result(job_id) if job_id else None
+    if facts is None:
+        facts = _extract_facts_from_snippet(conversation_snippet, strict=strict)
+        if job_id:
+            facts = results.save_result(job_id, facts)
+    for index, fact in enumerate(facts):
         memory_text = fact.get("memory", "").strip()
         if not promotion.is_eligible_for_promotion(memory_text, "conversation", fact.get("scope", "user")):
             continue
-        stored = semantic_memory.store(
-            text=memory_text,
-            importance=float(fact.get("importance", 0.5)),
-            category=fact.get("category", "other"),
-            polarity=fact.get("polarity", "neutral"),
-            source="conversation", fact=fact,
-        )
+        # Stable IDs make a crash between vector writes safe to replay.
+        token = execution_id.set(uuid.uuid5(uuid.NAMESPACE_URL, f"seven/extraction/{job_id}/{index}").hex
+                                 if job_id else None)
+        try:
+            stored = semantic_memory.store(
+                text=memory_text,
+                importance=float(fact.get("importance", 0.5)),
+                category=fact.get("category", "other"),
+                polarity=fact.get("polarity", "neutral"),
+                source="conversation", fact=fact, session_id=session_id,
+            )
+        finally:
+            execution_id.reset(token)
         if strict and stored is None:
             raise RuntimeError("Semantic memory write failed")
 

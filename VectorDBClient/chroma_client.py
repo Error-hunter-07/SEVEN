@@ -22,6 +22,7 @@ class ChromaClient(VectorDBClient):
         persist_dir: str     = None,
         embedding_model: str = None,
         distance_fn: str     = "cosine",
+        local_files_only: bool = True,
     ):
         try:
             import chromadb
@@ -34,7 +35,9 @@ class ChromaClient(VectorDBClient):
         self._collection_name = collection_name
         self._distance_fn     = distance_fn
 
-        self._embedding_fn = SentenceTransformerEmbeddingFunction(model_name=embedding_model)
+        self._embedding_fn = SentenceTransformerEmbeddingFunction(
+            model_name=embedding_model, device="cpu", local_files_only=local_files_only
+        )
         self._client       = chromadb.PersistentClient(path=persist_dir)
         self._collection   = self._client.get_or_create_collection(
             name=collection_name,

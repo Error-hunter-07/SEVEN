@@ -88,8 +88,7 @@ class Scratchpad:
         self.state["execution"]["agent_iteration"] = iteration
         self.state["execution"]["task_status"] = status
         self.state["execution"]["active_tool"] = ", ".join(tool_names)
-        self.state["planning"]["current_step"] = action
-        self.state["planning"]["next_action"] = action
+        # Execution progress is separate from the plan's current and next steps.
         self.state["tool_outputs"]["agent_loop"] = {
             "iteration": iteration,
             "status": status,

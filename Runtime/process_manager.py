@@ -288,7 +288,10 @@ class ProcessManager:
 
     def start_for_client(self) -> None:
         self.start()
-        self.wait_until_ready(timeout=120)
+        # A launched process is usable only after its health endpoint responds.
+        if not self.wait_until_ready(timeout=120):
+            self.stop()
+            raise RuntimeError(f"{self.role} model failed readiness checks")
 
     def stop_from_cli(self) -> None:
         self.stop()

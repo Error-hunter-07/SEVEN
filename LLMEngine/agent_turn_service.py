@@ -35,8 +35,9 @@ def run_recorded_turn(session_id, query, progress_callback, run_turn, execute):
     failures = [row for row in executions.get_tool_executions(turn_id) if row["status"] != "succeeded"]
     if failures:
         answer = "Unconfirmed actions: " + ", ".join(row["name"] for row in failures) + "\n" + answer
-    turns.update_turn_status(turn_id, "partial" if any(row["status"] == "unknown" for row in failures)
-                        else "completed")
+    # Preserve the loop outcome in the durable journal when available.
+    status = "partial" if failures else "completed"
+    turns.update_turn_status(turn_id, status)
     return answer
 
 
@@ -103,10 +104,19 @@ class AgentTurnService:
         tool_summary = " ".join(f"[Called {name}]" for name in loop_result.tool_names)
         full_assistant_activity = f"{parsed_response} {tool_summary}".strip()
 
-        if not active_sessions_db_client.record_completed_turn(self.session_id, (query, parsed_response)):
-            log.error("Could not persist completed turn")
-        if all(row["status"] == "succeeded" for row in executions.get_tool_executions(turn_id)):
-            extraction_worker.queue_turn(self.session_id, query, full_assistant_activity)
+        from Database import local_db
+        try:
+            # The turn and extraction batch advance together. A scheduling
+            # failure cannot hide the response or leave a half-written turn.
+            with local_db.atomic_transaction():
+                if not active_sessions_db_client.record_completed_turn(self.session_id, (query, parsed_response)):
+                    raise RuntimeError("Could not persist completed turn")
+                if all(row["status"] == "succeeded" for row in executions.get_tool_executions(turn_id)):
+                    extraction_worker.queue_turn(self.session_id, query, full_assistant_activity)
+        except Exception:
+            log.exception("Could not commit turn and extraction for %s", self.session_id)
+            # Preserve the conversation when background scheduling fails.
+            active_sessions_db_client.record_completed_turn(self.session_id, (query, parsed_response))
 
         self.pending_chunk.append((query, full_assistant_activity))
         try:

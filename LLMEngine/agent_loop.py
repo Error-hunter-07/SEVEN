@@ -7,6 +7,8 @@ batches execute per task; the final text-only call after the fifth batch can
 summarize results but cannot request more tools.
 """
 
+import json
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
 
@@ -33,6 +35,7 @@ class AgentLoopResult:
     tool_iterations: int = 0
     iteration_limit_reached: bool = False
     tool_names: list[str] = field(default_factory=list)
+    status: str = "completed"
 
 
 class CompletionProvider(Protocol):
@@ -66,6 +69,9 @@ def run_agent_loop(
     history_messages: list[dict] = []
     tool_iterations = 0
     executed_tool_names: list[str] = []
+    # Count calls across batches so repeated requests cannot consume unbounded work.
+    calls_seen = Counter()
+    total_calls = 0
 
     def notify(event: AgentProgress) -> None:
         if on_progress is None:
@@ -98,12 +104,26 @@ def run_agent_loop(
                 final_text = "I couldn't determine a completed response for this task."
             assistant_message = {"role": "assistant", "content": final_text}
             history_messages.append(assistant_message)
-            notify(AgentProgress(tool_iterations, "complete", "Task finished"))
+            # A length stop or empty response cannot establish completion.
+            status = "partial" if response.get("finish_reason") == "length" else "complete"
+            if not text.strip():
+                status = "failed"
+            notify(AgentProgress(tool_iterations, status, "Response " + status))
             return AgentLoopResult(
                 final_text, history_messages, tool_iterations,
-                tool_names=executed_tool_names,
+                tool_names=executed_tool_names, status=status if status != "complete" else "completed",
             )
 
+        signatures = [json.dumps(c, sort_keys=True, default=str) for c in native_calls + tag_calls]
+        if total_calls + len(signatures) > 12 or any(calls_seen[sig] >= 2 for sig in signatures):
+            # Stop before dispatching a repeated or over-budget batch.
+            message = "I stopped because the tool execution budget was reached. Some work may remain."
+            history_messages.append({"role": "assistant", "content": message})
+            notify(AgentProgress(iteration, "iteration_limit", "Tool budget reached"))
+            return AgentLoopResult(message, history_messages, tool_iterations, True,
+                                   executed_tool_names, "partial")
+        calls_seen.update(signatures)
+        total_calls += len(signatures)
         tool_iterations = iteration
         tool_names = [
             str(call.get("function", {}).get("name", "unknown tool"))
@@ -118,14 +138,10 @@ def run_agent_loop(
             native_tool_calls=native_calls,
             allowed_tool_names=PLANNING_TOOL_NAMES if planning_phase else None,
         )
-        tag_results = [
-            value for key, value in tool_results.items()
-            if key.startswith("tag-")
-        ]
-        native_results = {
-            key: value for key, value in tool_results.items()
-            if not key.startswith("tag-")
-        }
+        # Transport IDs are opaque. Classify by the actual native IDs.
+        native_ids = {call.get("id", "") for call in native_calls}
+        tag_results = [value for key, value in tool_results.items() if key not in native_ids]
+        native_results = {key: value for key, value in tool_results.items() if key in native_ids}
 
         if native_calls:
             assistant_call = {
@@ -153,7 +169,9 @@ def run_agent_loop(
             result_context = "Tool results:\n" + "\n".join(
                 f"- {str(value)[:2000]}" for value in tag_results
             )
-            result_message = {"role": "user", "content": result_context}
+            # Keep the internal marker in persisted history so trimming counts
+            # actual user requests. The model adapter still receives a user role.
+            result_message = {"role": "user", "content": result_context, "_kind": "tool_result"}
             history_messages.append(result_message)
             working_messages.append(result_message)
 

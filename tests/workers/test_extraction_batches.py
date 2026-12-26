@@ -12,6 +12,8 @@ def jobs(tmp_path, monkeypatch):
     conn = sqlite3.connect(tmp_path / "jobs.db")
     conn.row_factory = sqlite3.Row
     local_db._ensure_durable_jobs_schema(conn)
+    # Extraction replay also persists generated facts in the isolated database.
+    local_db._ensure_job_results_schema(conn)
     monkeypatch.setattr(local_db, "get_connection", lambda: conn)
     yield durable_jobs_db_client
     conn.close()
@@ -74,6 +76,6 @@ def test_legacy_job(monkeypatch):
 
     calls = []
     monkeypatch.setattr(worker, "extract_and_store_batch",
-                        lambda turns, strict: calls.append((turns, strict)))
+                        lambda turns, strict, **kwargs: calls.append((turns, strict)))
     worker._process({"turn": ["old", "reply"]}, "legacy")
     assert calls == [([("old", "reply")], True)]

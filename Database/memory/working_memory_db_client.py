@@ -132,7 +132,7 @@ def get_working_memory(session_id):
         return None
 
 
-def update_working_memory(memory_id, key=None, value=None, priority=None, relevance=None, expires_at=None, source=None, tags=None):
+def update_working_memory(memory_id, key=None, value=None, priority=None, relevance=None, expires_at=None, source=None, tags=None, session_id=None):
     """
     Same failure-detection fix carried over from the Postgres version:
     refuses a no-op update when memory_id is missing, and checks
@@ -187,9 +187,12 @@ def update_working_memory(memory_id, key=None, value=None, priority=None, releva
         fields.append("updated_at = ?")
         values.append(_now())
         values.append(memory_id)
-
+        # Tool updates must remain within the owning session.
+        owner_filter = " AND session_id = ?" if session_id else ""
+        if session_id:
+            values.append(session_id)
         cur = conn.execute(
-            f"UPDATE working_memory SET {', '.join(fields)} WHERE id = ?",
+            f"UPDATE working_memory SET {', '.join(fields)} WHERE id = ?{owner_filter}",
             values,
         )
 
@@ -262,7 +265,7 @@ def get_by_type(session_id: str, memory_type: str) -> list[tuple]:
         return []
 
 
-def get_active_reflections_all_sessions(limit: int = 10) -> list[tuple]:
+def get_active_reflections_all_sessions(limit: int = 10, session_id=None) -> list[tuple]:
     """
     Returns the top `limit` non-expired reflection rows across ALL
     sessions, ordered by priority DESC then created_at DESC.
@@ -287,12 +290,14 @@ def get_active_reflections_all_sessions(limit: int = 10) -> list[tuple]:
                    created_at, updated_at, expires_at, source, tags
             FROM working_memory
             WHERE memory_type = 'reflection'
+              AND (json_extract(value, '$.scope') = 'global'
+                   OR (session_id = ? AND json_extract(value, '$.scope') = 'session'))
               AND active = 1
               AND (expires_at IS NULL OR expires_at > ?)
             ORDER BY priority DESC, created_at DESC
             LIMIT ?
             """,
-            (now, limit),
+            (session_id, now, limit),
         )
         return [_row_to_tuple(r) for r in cur.fetchall()]
     except Exception as e:

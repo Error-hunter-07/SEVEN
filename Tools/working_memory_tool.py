@@ -74,7 +74,8 @@ def update_working_memory(memory_id, key=None, value=None, priority=None,
         raise ValueError("An update requires a memory_id.")
 
     success = working_memory_db_client.update_working_memory(
-        memory_id, key, value, priority, relevance, expires_at, source, tags
+        memory_id, key, value, priority, relevance, expires_at, source, tags,
+        session_id=_get_session_id()
     )
     if success:
         after_commit(lambda: scratchpad_tool.add_scratchpad_tool_output(

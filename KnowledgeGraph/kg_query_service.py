@@ -233,12 +233,13 @@ def select_seed_nodes(
     tier2_scores = _merge_and_rank(method_hits, nodes_by_id)
     tier2_sorted = sorted(tier2_scores, key=tier2_scores.get, reverse=True)
 
-    if reserve_semantic_slots > 0 and len(tier1_sorted) >= top_n:
-        keep_tier1 = max(top_n - reserve_semantic_slots, 0)
-        seed_ids = tier1_sorted[:keep_tier1] + tier2_sorted
-    else:
-        seed_ids = tier1_sorted + tier2_sorted
-
+    # Reserve slots only for distinct semantic alternatives that exist.
+    alternatives = [nid for nid in tier2_sorted if nid not in tier1_sorted]
+    reserved = min(reserve_semantic_slots, len(alternatives), max(top_n, 0))
+    exact_count = max(top_n - reserved, 0)
+    seed_ids = tier1_sorted[:exact_count] + alternatives[:reserved]
+    seed_ids += [nid for nid in tier1_sorted[exact_count:] if nid not in seed_ids]
+    seed_ids += [nid for nid in alternatives[reserved:] if nid not in seed_ids]
     seed_ids = seed_ids[:top_n]
 
     for node_id in seed_ids:

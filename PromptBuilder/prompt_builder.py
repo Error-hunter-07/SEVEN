@@ -50,7 +50,7 @@ reflection on one turn is harmless; a missing semantic fact might matter.
 import MemoryManagement.memory_retriever as memory_retriever
 import LLMEngine.episodic_trigger as episodic_trigger
 import Database.memory.working_memory_db_client as working_memory_db_client
-from GlobalHelpers.logger import get_logger
+from GlobalHelpers.logger import get_logger, get_session_id
 
 log = get_logger(__name__)
 
@@ -113,7 +113,7 @@ WHEN TO USE TOOLS:
 - User wants to recall a PROCESS, DECISION, or SEQUENCE from a past conversation, by TOPIC → search_episodic_memory
 - User wants recent history, the earliest sessions, a specific past session, or a time-bounded slice ("what have we discussed this week", "the very first thing we talked about", "everything from that session") → browse_episodic_memory (mode: recent/oldest/semantic/by_session, plus within_days)
 - Unsure which episodic tool fits → prefer search_episodic_memory for "what/why" topic questions, browse_episodic_memory for "when/which session" access-pattern questions
-- Need to recall something set earlier this session → get_working_memory or get_all_working_memory
+- Need to recall something set earlier this session → get_scratchpad_context
 - Task complete / topic done → update_scratchpad_summary
 - Error or failure → update_scratchpad_state execution.last_error
 - Never answer in only tool calls, you must provide a natural language response as well.
@@ -149,7 +149,7 @@ def _build_directive_block() -> str:
     """
     try:
         rows = working_memory_db_client.get_active_reflections_all_sessions(
-            limit=MAX_REFLECTION_DIRECTIVES
+            limit=MAX_REFLECTION_DIRECTIVES, session_id=get_session_id()
         )
     except Exception:
         log.exception("_build_directive_block: failed to fetch reflections (non-fatal).")

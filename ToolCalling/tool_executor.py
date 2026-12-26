@@ -83,7 +83,11 @@ def execute_tool_calls(
     # Preserve a result for every tagged call as well, so both protocol
     # representations receive the actual result without repeating the action.
     for index, call in enumerate(tag_calls):
-        results[f"tag-{index}"] = execute_once(call)
+        # Native IDs are opaque and may themselves begin with tag-.
+        key = f"tag-{index}"
+        while key in results:
+            key = "_" + key
+        results[key] = execute_once(call)
 
     return results
 

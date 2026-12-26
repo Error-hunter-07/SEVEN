@@ -187,13 +187,13 @@ def insert_episode(
     return episode_id
 
 
-def search_episodes(query: str, k: int = 5) -> list[dict]:
+def search_episodes(query: str, k: int = 5, where=None) -> list[dict]:
     """Semantic search over episode title+summary text."""
     db = _get_db()
     if db is None:
         return []
     hidden = episode_archive_db_client.archived_ids()
-    results = db.search(query=query, k=k + len(hidden))
+    results = db.search(query=query, k=k + len(hidden), where=where)
     return [_row_from_result(r) for r in results if r["id"] not in hidden][:k]
 
 
@@ -286,10 +286,9 @@ def get_episodes_filtered(
         if not query or not query.strip():
             log.warning("get_episodes_filtered: mode='semantic' requires a query — returning nothing.")
             return []
-        results = search_episodes(query, k=limit)
-        if cutoff_epoch is not None:
-            results = [r for r in results if (r.get("start_time_epoch") or 0) >= cutoff_epoch]
-        return results
+        # Apply time constraints before ranking so old matches cannot crowd out recent ones.
+        where = {"start_time_epoch": {"$gte": cutoff_epoch}} if cutoff_epoch is not None else None
+        return search_episodes(query, k=limit, where=where)
 
     if mode == "by_session":
         if not session_id:
