@@ -59,7 +59,7 @@ def parse_tool_calls(text):
             continue
         if not isinstance(parsed, dict):
             continue
-        if "tool" not in parsed:
+        if not isinstance(parsed.get("tool"), str):
             continue
         if "arguments" not in parsed or parsed["arguments"] is None:
             parsed["arguments"] = {}

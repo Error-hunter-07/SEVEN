@@ -8,6 +8,8 @@ class ToolRegistry:
         self.tools = {}
 
     def register_tool(self, tool: Tool):
+        if not tool.name or tool.name in self.tools:
+            raise ValueError("Duplicate or empty tool name")
         self.tools[tool.name] = tool
 
     def register(self, tool: Tool):

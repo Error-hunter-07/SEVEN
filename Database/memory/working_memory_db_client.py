@@ -188,9 +188,9 @@ def update_working_memory(memory_id, key=None, value=None, priority=None, releva
         values.append(_now())
         values.append(memory_id)
         # Tool updates must remain within the owning session.
-        owner_filter = " AND session_id = ?" if session_id else ""
+        owner_filter = " AND session_id = ? AND memory_type = 'working_memory' AND active = 1 AND (expires_at IS NULL OR expires_at > ?)" if session_id else ""
         if session_id:
-            values.append(session_id)
+            values.extend([session_id, _now()])
         cur = conn.execute(
             f"UPDATE working_memory SET {', '.join(fields)} WHERE id = ?{owner_filter}",
             values,

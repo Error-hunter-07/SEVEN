@@ -7,7 +7,7 @@ batches execute per task; the final text-only call after the fifth batch can
 summarize results but cannot request more tools.
 """
 
-import json
+from ToolCalling.argument_validator import signature
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
@@ -118,8 +118,8 @@ def run_agent_loop(
                 tool_names=executed_tool_names, status=status if status != "complete" else "completed",
             )
 
-        signatures = [json.dumps(c, sort_keys=True, default=str) for c in native_calls + tag_calls]
-        if total_calls + len(signatures) > 12 or any(calls_seen[sig] >= 2 for sig in signatures):
+        signatures = [signature(c) for c in native_calls + tag_calls]
+        if total_calls + len(signatures) > 12 or any(n > 2 for n in (calls_seen + Counter(signatures)).values()):
             # Stop before dispatching a repeated or over-budget batch.
             message = "I stopped because the tool execution budget was reached. Some work may remain."
             history_messages.append({"role": "assistant", "content": message})

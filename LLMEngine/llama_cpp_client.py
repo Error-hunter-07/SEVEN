@@ -19,6 +19,11 @@ class LlamaCppClient:
             calls = message.get("tool_calls") or []
             if not isinstance(content, str) or not isinstance(calls, list):
                 raise ValueError("Invalid completion fields")
+            for call in calls:
+                if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+                    raise ValueError("Malformed native tool call")
+                if not isinstance(call["function"].get("name"), str) or not call["function"]["name"]:
+                    raise ValueError("Missing tool name")
             return CompletionResult(content, calls, choice.get("finish_reason"), data.get("usage") or {})
         except requests.Timeout as error:
             raise CompletionTimeout() from error

@@ -145,7 +145,7 @@ class Scratchpad:
         return self.state["reflection"]["seven_notes"]
 
     def add_conversation_summary(self, summary):
-        self.summary += summary + "\n"
+        self.summary = (self.summary + summary + "\n")[-4000:]
 
     def get_conversation_summary(self):
         return self.summary
@@ -158,7 +158,7 @@ class Scratchpad:
         return self.state["execution"]["active_tool"]
 
     def add_tool_output(self, tool_name, output):
-        self.state["tool_outputs"][tool_name] = output
+        self.state["tool_outputs"][tool_name] = str(output)[:2000]
 
     def get_tool_outputs(self):
         return self.state["tool_outputs"]

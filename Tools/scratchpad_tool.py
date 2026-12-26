@@ -172,6 +172,19 @@ def update_scratchpad_state(section, key, value):
     # subsequent prompt rendering. Collection fields are normalized above.
     if section == "planning" and key in {"current_goal", "current_step", "next_action"} and not isinstance(value, str):
         raise ValueError(f"{key} must be a string")
+    from pydantic import TypeAdapter, StrictInt, StrictStr
+    if not isinstance(key, str) or len(key) > 100:
+        raise ValueError("Invalid scratchpad key")
+    if section == "reflection" or (section == "execution" and key == "active_tool"):
+        value = TypeAdapter(StrictStr).validate_python(value)
+    if section == "execution" and key == "last_error" and value is not None:
+        value = TypeAdapter(StrictStr).validate_python(value)
+    if section == "execution" and key == "retry_count":
+        value = TypeAdapter(StrictInt).validate_python(value)
+        if value < 0:
+            raise ValueError("Negative retry count")
+    if len(str(value)) > 4000 or (isinstance(value, list) and len(value) > 50):
+        raise ValueError("Scratchpad field too large")
     scratchpad.active_pad.get().state[section][key] = value
     scratchpad.active_pad.get().add_tool_output(
         "update_scratchpad_state", f"Updated {section}.{key} = {value}"
