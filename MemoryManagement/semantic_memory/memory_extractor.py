@@ -78,6 +78,14 @@ def extract_and_store_batch(turns: list[tuple[str, str]], strict=False, session_
     facts = results.get_result(job_id) if job_id else None
     if facts is None:
         facts = _extract_facts_from_snippet(conversation_snippet, strict=strict)
+        if strict:
+            for item in facts:
+                if not isinstance(item.get("memory"), str) or not item["memory"].strip():
+                    raise ValueError("Missing memory text")
+                if not 0 <= float(item.get("importance", 0.5)) <= 1:
+                    raise ValueError("Invalid importance")
+                if item.get("scope", "user") not in ("user", "project", "session"):
+                    raise ValueError("Invalid scope")
         if job_id:
             facts = results.save_result(job_id, facts)
     for index, fact in enumerate(facts):
@@ -118,6 +126,8 @@ def _extract_facts_from_snippet(conversation_snippet: str, strict=False) -> list
             role="background",
             timeout=30,
         )
+        if getattr(response, "finish_reason", None) == "length":
+            raise ValueError("Incomplete extraction")
         raw_text = response.content
         return _parse_json_array(raw_text, strict=strict)
     except CompletionError as e:

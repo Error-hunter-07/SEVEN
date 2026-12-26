@@ -162,29 +162,28 @@ def get_full_conversation(session_id) -> list:
 def append_semantic_memory_id(session_id, mem_id) -> bool:
     if not mem_id:
         return False
-    conn = local_db.get_connection()
-    try:
-        cur = conn.execute(
-            "SELECT related_semantic_memory_ids FROM active_sessions WHERE session_id = ?",
-            (session_id,),
-        )
-        row = cur.fetchone()
-        if row is None:
-            # No active session row (e.g. called from a standalone script) — skip silently.
+    with local_db.join_transaction() as conn:
+        row = conn.execute("SELECT related_semantic_memory_ids FROM active_sessions WHERE session_id=?",
+                           (session_id,)).fetchone()
+        if not row:
             return False
-        existing = json.loads(row["related_semantic_memory_ids"]) if row["related_semantic_memory_ids"] else []
-        if mem_id not in existing:
-            existing.append(mem_id)
-        conn.execute(
-            "UPDATE active_sessions SET related_semantic_memory_ids = ? WHERE session_id = ?",
-            (json.dumps(existing), session_id),
-        )
-        conn.commit()
+        ids = json.loads(row[0] or "[]")
+        if mem_id not in ids:
+            ids.append(mem_id)
+            conn.execute("UPDATE active_sessions SET related_semantic_memory_ids=? WHERE session_id=?",
+                         (json.dumps(ids), session_id))
         return True
-    except Exception as e:
-        log.error("append_semantic_memory_id error: %s", e, exc_info=True)
-        conn.rollback()
-        return False
+
+
+def recovery_snapshot(session_id):
+    row = local_db.get_connection().execute(
+        "SELECT * FROM active_sessions WHERE session_id=?", (session_id,)).fetchone()
+    if not row:
+        raise RuntimeError("Missing active session")
+    result = dict(row)
+    for key in ("related_semantic_memory_ids", "chunk_summaries", "full_conversation"):
+        result[key] = json.loads(result[key] or "[]")
+    return result
 
 
 def get_related_semantic_memory_ids(session_id) -> list:

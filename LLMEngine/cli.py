@@ -91,6 +91,13 @@ def run() -> None:
                 command = query.strip()
                 if command.lower() == "/stop":
                     break
+                if command == "/jobs" or command.startswith("/jobs retry "):
+                    from Database.jobs import durable_jobs_db_client as jobs
+                    if command == "/jobs":
+                        print(jobs.dead_jobs() or "No dead-letter jobs.")
+                    else:
+                        print("Requeued" if jobs.requeue_dead_job(command[12:].strip()) else "No matching dead job")
+                    continue
                 if command.lower().startswith("/sleep"):
                     _handle_sleep(command[len("/sleep"):].strip())
                     continue

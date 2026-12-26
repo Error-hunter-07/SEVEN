@@ -54,7 +54,11 @@ def _running_application():
                 _flush_session(service)
     finally:
         try:
-            main.stop_from_cli()
+            from LLMEngine.workers import durable_jobs_worker
+            try:
+                durable_jobs_worker.stop_all()
+            finally:
+                main.stop_from_cli()
         finally:
             background_process.stop_if_running()
 

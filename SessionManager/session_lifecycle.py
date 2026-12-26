@@ -44,8 +44,8 @@ def on_session_end(session_id: str) -> None:
     """
     from Database.jobs import durable_jobs_db_client
     # CHANGED: A timed-out chunk still needs its session row on replay.
-    if durable_jobs_db_client.has_pending_session_jobs("chunk", session_id):
-        log.warning("Keeping session %s for pending durable chunk jobs.", session_id)
+    if durable_jobs_db_client.blocking_session_jobs(session_id):
+        log.warning("Keeping session %s for unfinished memory jobs.", session_id)
         return
     if not active_sessions_db_client.is_session_active(session_id):
         log.info("on_session_end(%s): session already closed — skipping duplicate call.", session_id)
@@ -95,11 +95,13 @@ def on_session_end(session_id: str) -> None:
     # call, which is the whole reason chunking happens live in the
     # first place.
     try:
-        turn_count = active_sessions_db_client.get_turn_count(session_id)
+        from SessionManager.conversation_reconstructor import recovered_narrative
+        snapshot = active_sessions_db_client.recovery_snapshot(session_id)
+        turn_count = snapshot["turn_count"]
         started_at = active_sessions_db_client.get_started_at(session_id) or _now()
         ended_at = _now()
-        related_semantic_ids = session_memory_tracker.get_session_memory_ids(session_id)
-        chunk_summaries = active_sessions_db_client.get_chunk_summaries(session_id)
+        related_semantic_ids = snapshot["related_semantic_memory_ids"]
+        chunk_summaries = recovered_narrative(snapshot)
         if turn_count >= 2:
             reflection_context = chunk_summaries or [
                 render_conversation_snippet(
@@ -120,7 +122,7 @@ def on_session_end(session_id: str) -> None:
         # real, searchable episode like "Summary: Turn count: 0" into
         # episodic memory, polluting search/recent-episode results with
         # noise. Skip the write entirely below a minimal activity bar.
-        if turn_count < 2 and not goal and not completed_subtasks:
+        if turn_count == 0 and not chunk_summaries:
             log.info(
                 "Session %s had negligible activity (turn_count=%d, no goal, no completed subtasks) — "
                 "skipping episodic memory write.",

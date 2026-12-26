@@ -290,8 +290,8 @@ def get_active_reflections_all_sessions(limit: int = 10, session_id=None) -> lis
                    created_at, updated_at, expires_at, source, tags
             FROM working_memory
             WHERE memory_type = 'reflection'
-              AND (json_extract(value, '$.scope') = 'global'
-                   OR (session_id = ? AND json_extract(value, '$.scope') = 'session'))
+              AND (json_extract(value, '$.scope') IN ('global','user')
+                   OR (session_id = ? AND json_extract(value, '$.scope') IN ('session','project')))
               AND active = 1
               AND (expires_at IS NULL OR expires_at > ?)
             ORDER BY priority DESC, created_at DESC

@@ -29,6 +29,8 @@ def resume_finalization(session_id):
             raise RuntimeError("Graph handoff failed")
         if not sessions.close_session(session_id):
             raise RuntimeError("Could not retire session backup")
+        from Database.jobs import durable_jobs_db_client
+        durable_jobs_db_client.retire_failed_chunks(session_id)
         finalizations.delete_finalization(session_id)
     return True
 

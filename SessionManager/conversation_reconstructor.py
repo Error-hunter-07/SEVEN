@@ -3,8 +3,23 @@ from Database.sessions import session_turns_db_client
 
 
 def recovered_narrative(session):
-    return reconstruct_timeline(session.get("chunk_summaries") or [],
-                                session_turns_db_client.get_turns(session["session_id"]))
+    turns = session_turns_db_client.get_turns(session["session_id"])
+    count = session.get("turn_count", 0)
+    chunks = session.get("chunk_summaries") or []
+    if turns:
+        if [t[0] for t in turns] != list(range(1, count + 1)):
+            raise RuntimeError("Session coverage incomplete")
+        covered = set()
+        for item in chunks:
+            if isinstance(item, dict):
+                start, end = item["start"], item["end"]
+                span = set(range(start, end + 1)) if 1 <= start <= end <= count else set()
+                if not span or covered.intersection(span) or not item["summary"].strip():
+                    return reconstruct_timeline([], turns)
+                covered.update(span)
+    elif count and not session.get("full_conversation") and not chunks:
+        raise RuntimeError("No recoverable turn evidence")
+    return reconstruct_timeline(chunks, turns)
 
 
 def reconstruct_timeline(chunks, turns):
