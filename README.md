@@ -1,8 +1,10 @@
 # SEVEN
 
-SEVEN is a locally-run AI assistant with a six-layer cognitive memory architecture that persists knowledge across sessions. It runs entirely on your hardware — no cloud APIs, no data leaving your machine. Built on llama.cpp for inference and ChromaDB + SQLite for storage.
+SEVEN is a locally-run AI assistant with a six-layer cognitive memory architecture that persists knowledge across sessions. Inference runs on your hardware. An initial embedding download is available only when explicitly enabled. Built on llama.cpp for inference and ChromaDB + SQLite for storage.
 
-[Diagram placeholder]
+![SEVEN system overview](Docs/SystemOverview.png)
+
+[Browse all architecture diagrams](Docs/README.md)
 
 ---
 
@@ -16,81 +18,64 @@ The assistant remembers who you are, what you've discussed, what decisions were 
 
 ## How it works
 
-SEVEN runs two LLM processes simultaneously:
+SEVEN uses a main model and can optionally start a separate background model:
 
 - **Main model** (GPU-accelerated) — handles your conversation directly
-- **Background model** (CPU-only, optional) — handles memory extraction, summarization, and reflection in parallel so chat turns are never blocked
+- **Background model** (CPU-only, optional) — handles extraction, summarization and reflection. When unconfigured, background requests share the main model and its request lock.
 
-Every turn, the system:
-1. Retrieves relevant memories (semantic, episodic, reflections)
-2. Injects them into the prompt as context
-3. Generates a response using the main model
-4. Extracts facts from the conversation in the background
-5. Summarizes conversation chunks every 5 turns
-6. Produces behavioral self-corrections every 5 turns
-
-At session end, the full conversation is summarized into an episodic memory, and all pending work is flushed before shutdown.
+Each turn retrieves relevant context, runs the bounded agent loop and persists the completed turn. Eligible turns extend a durable SQLite extraction batch. Five turns release the batch for background extraction. Chunk summaries and reflections are queued at five-turn boundaries. Shutdown flushes partial batches and attempts session finalization. The manual /sleep command processes the global knowledge graph queue.
 
 ---
 
 ## Memory architecture
 
-Six distinct memory layers, each with a specific purpose and storage backend:
+The scratchpad and conversation history hold runtime state. SQLite stores working notes, reflections, active sessions, turn records, jobs and the global knowledge graph. Chroma stores semantic facts and episodic summaries.
 
-| Layer | Backend | Scope | Purpose |
-|-------|---------|-------|---------|
-| **Scratchpad** | In-memory | Per-turn | Planning state, tool outputs, reasoning notes |
-| **Working Memory** | SQLite | Session (60-day TTL) | Facts needed again later in the same session |
-| **Episodic Memory** | ChromaDB | Cross-session | Session summaries — what happened, what was decided |
-| **Semantic Memory** | ChromaDB | Cross-session | Atomized facts about you — identity, preferences, goals |
-| **Knowledge Graph** | SQLite (7 tables) | Cross-session | Structured relationships between concepts |
-| **Active Sessions** | SQLite | Current session | Crash-durability marker + live scratch space |
+![Memory classification](Docs/MemoryClassification.png)
 
-The Knowledge Graph is populated by a sleep pipeline (`/sleep` command) that extracts entities and relationships from session histories using background LLM calls.
-
-Full documentation: [MemoryArchitecture.md](Docs/MemoryArchitecture.md)
+The [memory guide](Docs/MemoryArchitecture.md) describes storage boundaries and lifecycle. The [session guide](Docs/SessionFlow.md) covers startup, recovery and shutdown. The [tool guide](Docs/ToolArchitecture.md) covers execution and results.
 
 ---
 
 ## Features
 
 ### Memory system
-- **Automatic fact extraction** — every conversation turn is analyzed and 1-3 durable facts are stored without you asking
-- **Deduplication** — near-identical facts are detected via cosine similarity and merged, not duplicated
-- **Negation detection** — "User likes Python" and "User dislikes Python" are kept separate
+- **Automatic fact extraction** — eligible turns are collected in durable five-turn batches for extraction
+- **Deduplication** — similarity finds candidates; claim comparison handles duplicates, corrections and ambiguous reviews
+- **Negation detection** — polarity and structured claim fields help distinguish corrections and independent facts
 - **Decay and pruning** — memories lose importance over time and are pruned when the store grows too large (500 max, pruned to 400)
-- **Episodic decay-by-summarization** — old session summaries are merged into higher-level summaries at 6, 12, and 24 months
+- **Episodic decay-by-summarization** — eligible batches of 20 summaries are consolidated at escalating 180-, 365- and 730-day thresholds
 
 ### Knowledge Graph
-- **Entity extraction** — background LLM extracts named entities from session histories
-- **Entity resolution** — cascade matching (exact name → alias → keyword → create new) prevents duplicate nodes
-- **Relationship proposals** — background LLM proposes edges between entities based on conversation context
+- **Entity extraction** — the manual /sleep pipeline uses the main model to extract entities from queued sessions
+- **Entity resolution** — name, alias and keyword matching checks entity type before reusing a node
+- **Relationship proposals** — the model proposes edges from the resolved graph context
 - **Deterministic validation** — all proposed graph operations are validated before writing (no blind LLM writes)
-- **Query service** — 4 retrieval methods (exact name, alias, keyword, semantic) fused via Reciprocal Rank Fusion
+- **Query service** — exact matches are prioritized and remaining candidates are ranked using Reciprocal Rank Fusion and graph priors
 - **Audit trail** — every graph mutation is logged in an append-only table
 
 ### Self-improvement
 - **Reflection worker** — produces behavioral directives every 5 turns (e.g. "be more concise about technical topics")
 - **5-criteria scoring** — each directive is scored on scope, specificity, confidence, actionability, and novelty
 - **Reflection consolidation** — at session end, an LLM pass judges which reflections to keep, delete, or promote to semantic memory
-- **Cross-session persistence** — reflection directives survive across sessions and influence every future prompt
+- **Cross-session persistence** — global directives can be reused across sessions; session directives remain scoped
 
 ### Crash recovery
-- **Durable session markers** — active sessions are persisted to SQLite before every turn
+- **Durable session markers** — active session markers and completed turns are persisted in SQLite
 - **Rolling chunk summaries** — every 5 turns, the last 5 turns are summarized and stored
 - **Full conversation backup** — raw messages are saved every turn as a last resort
-- **Automatic recovery** — on startup, any session still marked "in_progress" is recovered from whatever data survived
+- **Automatic recovery** — startup attempts recovery of stale sessions; pending chunk jobs can defer recovery
 
 ### Prompt engineering
 - **Dynamic context injection** — semantic memory, episodic context, and reflections are assembled per-turn based on the current query
 - **Deterministic episodic trigger** — regex patterns ("last time", "we discussed") automatically inject episodic context before the LLM sees the message
-- **Token budget management** — 12,000 token context limit with graceful degradation (episodic → reflections → semantic → drop all)
+- **Token budget management** — configured context budget capped at 32,000 tokens before output and safety reserves
 - **KV cache optimization** — system prompt is set once per session for llama-server prompt caching
 
 ### Dual-model architecture
 - **Main model** — GPU-accelerated, handles conversation, tool calls, and knowledge graph pipeline
 - **Background model** — CPU-only, handles memory extraction, summarization, and reflection generation
-- **Independent locks** — both models run genuinely concurrently (no shared lock or GPU slot)
+- **Independent locks** — separate configured servers have independent request locks; fallback shares the main lock
 - **Graceful fallback** — if background model is not configured, all work falls back to the main model
 
 ---
