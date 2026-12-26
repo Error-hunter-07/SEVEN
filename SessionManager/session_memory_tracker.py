@@ -38,10 +38,11 @@ import Database.sessions.active_sessions_db_client as active_sessions_db_client
 log = get_logger(__name__)
 
 
-def record(mem_id: str) -> None:
+def record(mem_id: str, session_id: str | None = None) -> None:
     if not mem_id:
         return
-    session_id = get_session_id()
+    # Background jobs must use the originating session rather than logging context.
+    session_id = session_id or get_session_id()
     if not session_id or session_id == "no-session":
         # Nothing to attribute this to (e.g. called before any session
         # started, such as in a standalone script/test) — skip silently.

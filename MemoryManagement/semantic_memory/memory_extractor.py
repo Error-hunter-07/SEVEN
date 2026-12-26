@@ -55,7 +55,7 @@ Example output:
 If there is nothing worth remembering, respond with an empty array: []
 """
 
-def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
+def extract_and_store_batch(turns: list[tuple[str, str]], strict=False, session_id=None) -> None:
     """Extract facts from an ordered batch in one model request."""
     turns = [t for t in turns if t[0] and not promotion.is_temporary_instruction(t[0])]
     if not turns:
@@ -82,7 +82,7 @@ def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
             importance=float(fact.get("importance", 0.5)),
             category=fact.get("category", "other"),
             polarity=fact.get("polarity", "neutral"),
-            source="conversation", fact=fact,
+            source="conversation", fact=fact, session_id=session_id,
         )
         if strict and stored is None:
             raise RuntimeError("Semantic memory write failed")

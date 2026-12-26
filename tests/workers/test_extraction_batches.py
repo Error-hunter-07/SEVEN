@@ -74,6 +74,6 @@ def test_legacy_job(monkeypatch):
 
     calls = []
     monkeypatch.setattr(worker, "extract_and_store_batch",
-                        lambda turns, strict: calls.append((turns, strict)))
+                        lambda turns, strict, **kwargs: calls.append((turns, strict)))
     worker._process({"turn": ["old", "reply"]}, "legacy")
     assert calls == [([("old", "reply")], True)]

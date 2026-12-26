@@ -16,6 +16,7 @@ from MemoryManagement.semantic_memory import memory_promotion_policy as promotio
 import SessionManager.session_memory_tracker as session_memory_tracker
 from GlobalHelpers.logger import get_logger
 
+from Database.memory import memory_reviews_db_client
 from .fact_matcher import Claim, Decision, candidates, compare_facts
 from .memory_write_context import execution_id
 
@@ -40,12 +41,13 @@ class SemanticMemory:
         polarity: str     = "neutral",
         source: str       = "conversation",
         fact: dict | None = None,
+        session_id: str | None = None,
     ) -> str | None:
         """Serialize competing foreground and background corrections."""
         with _write_lock:
-            return self._store(text, importance, category, polarity, source, fact or {})
+            return self._store(text, importance, category, polarity, source, fact or {}, session_id)
 
-    def _store(self, text, importance, category, polarity, source, fact):
+    def _store(self, text, importance, category, polarity, source, fact, session_id=None):
         if self._db is None:
             log.warning("store: DB not available.")
             return None
@@ -63,6 +65,7 @@ class SemanticMemory:
         incoming = Claim(text, fields)
         corrections = []
         review = False
+        review_candidates = []
         for row in candidates(self._db, text):
             meta = row["metadata"]
             if meta.get("pending_review") and row["text"] == text:
@@ -81,6 +84,7 @@ class SemanticMemory:
                 corrections.append(row["id"])
             if decision == Decision.REVIEW:
                 review = True
+                review_candidates.append(row["id"])
 
         review = review or len(corrections) > 1
         previous = corrections[0] if corrections and not review else ""
@@ -107,8 +111,14 @@ class SemanticMemory:
             # Do not acknowledge an incomplete correction.
             self._db.delete(mem_id)
             return None
+        if review:
+            # Preserve candidate references for the future idle-time review UI.
+            memory_reviews_db_client.add_review(mem_id, review_candidates + corrections)
         if not review:
-            session_memory_tracker.record(mem_id)
+            if session_id:
+                session_memory_tracker.record(mem_id, session_id)
+            else:
+                session_memory_tracker.record(mem_id)
         return mem_id
 
     def pending_reviews(self):

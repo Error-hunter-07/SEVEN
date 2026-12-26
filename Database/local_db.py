@@ -700,6 +700,14 @@ def _ensure_chunk_receipts_schema(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _ensure_memory_reviews_schema(conn):
+    # Store review requests separately so a future UI can resolve them.
+    conn.execute("""CREATE TABLE IF NOT EXISTS memory_reviews (
+        memory_id TEXT PRIMARY KEY, candidate_ids TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+
+
 def _ensure_schema() -> None:
     """
     Initialize every required table before allowing database clients to run.
@@ -734,6 +742,7 @@ def _ensure_schema() -> None:
                 ("session_turns", _ensure_session_turns_schema),
                 ("session_finalizations", _ensure_session_finalizations_schema),
                 ("chunk_receipts", _ensure_chunk_receipts_schema),
+                ("memory_reviews", _ensure_memory_reviews_schema),
             ):
                 try:
                     fn(conn)

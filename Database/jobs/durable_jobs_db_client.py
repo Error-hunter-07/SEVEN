@@ -87,9 +87,11 @@ def retry_job(job_id, owner, error):
                            (job_id, owner)).fetchone()
         if row:
             delay = min(300, 2 ** min(row["attempts"], 8))
-            conn.execute("""UPDATE durable_jobs SET state='pending',owner=NULL,
+            # Retain exhausted payloads for inspection and manual requeue.
+            state = "dead" if row["attempts"] >= 5 else "pending"
+            conn.execute("""UPDATE durable_jobs SET state=?,owner=NULL,
                 lease_until=NULL,available=?,error=? WHERE id=? AND owner=?""",
-                         (time.time() + delay, error, job_id, owner))
+                         (state, time.time() + delay, error, job_id, owner))
 
 
 def complete_job(job_id, owner, kind):
@@ -103,7 +105,7 @@ def complete_job(job_id, owner, kind):
 
 def count_pending_jobs(kind):
     return local_db.get_connection().execute(
-        "SELECT count(*) FROM durable_jobs WHERE kind=? AND state!='done'", (kind,)
+        "SELECT count(*) FROM durable_jobs WHERE kind=? AND state NOT IN ('done','dead')", (kind,)
     ).fetchone()[0]
 
 
@@ -112,3 +114,11 @@ def has_pending_session_jobs(kind, session_id):
         SELECT 1 FROM durable_jobs WHERE kind=? AND state!='done'
         AND json_extract(payload, '$.session_id')=? LIMIT 1
     """, (kind, session_id)).fetchone())
+
+def requeue_dead_job(job_id):
+    """Explicitly retry a retained dead-letter payload after operator review."""
+    conn = local_db.get_connection()
+    with conn:
+        return bool(conn.execute("""UPDATE durable_jobs SET state='pending', attempts=0,
+            available=?, error=NULL WHERE id=? AND state='dead'""",
+            (time.time(), job_id)).rowcount)
