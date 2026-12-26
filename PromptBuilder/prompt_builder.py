@@ -49,7 +49,7 @@ reflection on one turn is harmless; a missing semantic fact might matter.
 
 import MemoryManagement.memory_retriever as memory_retriever
 import LLMEngine.episodic_trigger as episodic_trigger
-import Database.working_memory_db_client as working_memory_db_client
+import Database.memory.working_memory_db_client as working_memory_db_client
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)

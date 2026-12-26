@@ -4,6 +4,7 @@ import time
 import uuid
 
 from Database import local_db
+from Database.jobs import chunk_receipts_db_client
 
 
 def enqueue_job(kind, payload, job_id=None):
@@ -97,7 +98,7 @@ def complete_job(job_id, owner, kind):
         result = conn.execute("""UPDATE durable_jobs SET state='done',payload='{}',
             owner=NULL,lease_until=NULL,error=NULL WHERE id=? AND owner=?""", (job_id, owner))
         if result.rowcount and kind == "chunk":
-            conn.execute("DELETE FROM chunk_receipts WHERE id=?", (job_id,))
+            chunk_receipts_db_client.delete_receipt(job_id)
 
 
 def count_pending_jobs(kind):
@@ -111,36 +112,3 @@ def has_pending_session_jobs(kind, session_id):
         SELECT 1 FROM durable_jobs WHERE kind=? AND state!='done'
         AND json_extract(payload, '$.session_id')=? LIMIT 1
     """, (kind, session_id)).fetchone())
-
-
-def get_chunk_receipt(job_id):
-    row = local_db.get_connection().execute(
-        "SELECT summary FROM chunk_receipts WHERE id=?", (job_id,)
-    ).fetchone()
-    return row["summary"] if row else None
-
-
-def save_chunk_summary(job_id, session_id, summary, end=0, size=0):
-    conn = local_db.get_connection()
-    # Commit the receipt and session update together for safe replay.
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        existing = conn.execute("SELECT summary FROM chunk_receipts WHERE id=?", (job_id,)).fetchone()
-        if not existing:
-            row = conn.execute("SELECT chunk_summaries FROM active_sessions WHERE session_id=?",
-                               (session_id,)).fetchone()
-            if row is None:
-                raise RuntimeError("Session missing for pending chunk")
-            summaries = json.loads(row["chunk_summaries"] or "[]")
-            if end and size:
-                summaries.append({"start": end - size + 1, "end": end, "summary": summary})
-                summaries.sort(key=lambda item: item["start"] if isinstance(item, dict) else 0)
-            else:
-                summaries.append(summary)
-            conn.execute("UPDATE active_sessions SET chunk_summaries=? WHERE session_id=?",
-                         (json.dumps(summaries), session_id))
-            conn.execute("INSERT INTO chunk_receipts VALUES (?,?)", (job_id, summary))
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise

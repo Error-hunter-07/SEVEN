@@ -3,7 +3,7 @@ import threading
 import time
 import uuid
 
-from Database import durable_jobs_db_client as jobs
+from Database.jobs import durable_jobs_db_client as jobs
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)

@@ -660,7 +660,7 @@ def _ensure_kg_sleep_queue_schema(conn: sqlite3.Connection) -> None:
                               ChromaDB without re-deriving it.
       semantic_memory_ids   — JSON list of ChromaDB semantic_memory ids
                               created during this session (from
-                              session_memory_tracker.get_and_clear()).
+                              session_memory_tracker.get_session_memory_ids()).
                               Lets the pipeline fetch each fact's text
                               individually via semantic_memory.get_by_ids().
       conversation_text     — chunk_summaries joined into one string, or

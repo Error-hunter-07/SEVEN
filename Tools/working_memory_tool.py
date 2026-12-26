@@ -17,7 +17,7 @@ NOT directly exposed to the LLM via the tool registry.
 
 import json
 from Database.local_db import after_commit
-import Database.working_memory_db_client as working_memory_db_client
+import Database.memory.working_memory_db_client as working_memory_db_client
 import Runtime.process_manager as process_manager
 import Tools.scratchpad_tool as scratchpad_tool
 from GlobalHelpers.logger import get_logger

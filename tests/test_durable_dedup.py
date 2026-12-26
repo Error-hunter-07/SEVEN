@@ -34,7 +34,8 @@ def test_invalid_native_does_not_block_valid_tag(monkeypatch):
 
 def test_durable_lease_reclaims_abandoned_job():
     from LLMEngine.workers import durable_jobs_worker as jobs
-    from Database import durable_jobs_db_client as client, local_db
+    from Database.jobs import durable_jobs_db_client as client
+    from Database import local_db
 
     # An expired lease simulates a worker that died before acknowledging.
     kind = "test-" + uuid.uuid4().hex
@@ -49,7 +50,7 @@ def test_durable_lease_reclaims_abandoned_job():
 
 
 def test_reflection_replay_uses_one_row():
-    from Database import working_memory_db_client as memory
+    from Database.memory import working_memory_db_client as memory
     from LLMEngine.workers import reflection_worker
 
     # Replaying the same durable job must not insert a second directive.

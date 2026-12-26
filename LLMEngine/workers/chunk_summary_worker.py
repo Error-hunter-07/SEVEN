@@ -4,7 +4,8 @@ CHANGED: Persist the source turns before processing. A receipt makes the
 SQLite summary append safe to replay after a crash.
 """
 from LLMEngine.workers import durable_jobs_worker as durable_jobs
-from Database import durable_jobs_db_client
+from Database.jobs import chunk_receipts_db_client
+from MemoryManagement.episodic_memory import chunk_persistence
 import LLMEngine.workers.reflection_worker as reflection_worker
 import MemoryManagement.episodic_memory.summarizer as summarizer
 
@@ -16,16 +17,16 @@ def queue_chunk(session_id, turns, *, reflect=False, goal=None, last_error=None,
 
 
 def _process(payload, job_id):
-    receipt = durable_jobs_db_client.get_chunk_receipt(job_id)
+    receipt = chunk_receipts_db_client.get_chunk_receipt(job_id)
     if not receipt:
         summary = summarizer.summarize_chunk(payload["turns"])
         if not summary:
             raise RuntimeError("Chunk summary unavailable")
         # The DB client commits the receipt and session update together.
-        durable_jobs_db_client.save_chunk_summary(
+        chunk_persistence.save_chunk_summary(
             job_id, payload["session_id"], summary, payload["turn_count"], len(payload["turns"]))
     if payload["reflect"]:
-        from Database.active_sessions_db_client import get_chunk_summaries
+        from Database.sessions.active_sessions_db_client import get_chunk_summaries
         reflection_worker.queue_reflection_job(
             payload["session_id"], get_chunk_summaries(payload["session_id"]),
             goal=payload["goal"], last_error=payload["last_error"],

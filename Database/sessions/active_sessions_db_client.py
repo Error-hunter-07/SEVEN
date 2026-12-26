@@ -1,12 +1,12 @@
 """
-Database/active_sessions_db_client.py
+Database/sessions/active_sessions_db_client.py
 
 CRUD for the active_sessions table. This table is both a crash-durability
 marker AND the live scratch space for whatever the current session needs
 to survive a crash:
 
   - start_session()              called once, at on_session_start
-  - heartbeat()                  called after every successful turn
+  - record_completed_turn()                  called after every successful turn
   - append_chunk_summary()       called every 5 turns by chunk_summary_worker
   - save_full_conversation()     called every turn (cheap overwrite) as a
                                   last-resort backup for the first few
@@ -26,6 +26,7 @@ import json
 from datetime import datetime, timezone
 
 import Database.local_db as local_db
+from Database.sessions import session_turns_db_client as turns
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -60,7 +61,7 @@ def start_session(session_id):
         return False
 
 
-def heartbeat(session_id, turn=None):
+def record_completed_turn(session_id, turn=None):
     """Bumps turn_count by 1 and refreshes last_turn_at. Called after
     every successful assistant turn."""
     conn = local_db.get_connection()
@@ -82,9 +83,7 @@ def heartbeat(session_id, turn=None):
                 (now, session_id),
             )
         if turn:
-            conn.execute("""INSERT INTO session_turns
-                SELECT session_id, turn_count, ?, ? FROM active_sessions WHERE session_id=?""",
-                         (*turn, session_id))
+            turns.insert_turn(session_id, *turn)
         conn.commit()
         return True
     except Exception as e:
@@ -262,7 +261,7 @@ def close_session(session_id):
     conversation backup, which have already served their purpose."""
     conn = local_db.get_connection()
     try:
-        conn.execute("DELETE FROM session_turns WHERE session_id=?", (session_id,))
+        turns.delete_session_turns(session_id)
         conn.execute("DELETE FROM active_sessions WHERE session_id = ?", (session_id,))
         conn.commit()
         return True
@@ -302,3 +301,19 @@ def get_stale_sessions(exclude_session_id) -> list:
     except Exception as e:
         log.error("get_stale_sessions error: %s", e, exc_info=True)
         return []
+
+
+def append_chunk_range(session_id, summary, end, size):
+    conn = local_db.get_connection()
+    row = conn.execute("SELECT chunk_summaries FROM active_sessions WHERE session_id=?",
+                       (session_id,)).fetchone()
+    if row is None:
+        raise RuntimeError("Session missing for pending chunk")
+    summaries = json.loads(row["chunk_summaries"] or "[]")
+    if end and size:
+        summaries.append({"start": end - size + 1, "end": end, "summary": summary})
+        summaries.sort(key=lambda item: item["start"] if isinstance(item, dict) else 0)
+    else:
+        summaries.append(summary)
+    conn.execute("UPDATE active_sessions SET chunk_summaries=? WHERE session_id=?",
+                 (json.dumps(summaries), session_id))

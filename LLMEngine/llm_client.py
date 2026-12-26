@@ -54,7 +54,7 @@ import LLMEngine.workers.reflection_worker as reflection_worker
 import LLMEngine.llm_request_lock as llm_request_lock
 import MemoryManagement.working_memory.memory_lifecycle as working_memory_lifecycle
 import MemoryManagement.episodic_memory.memory_lifecycle as episodic_memory_lifecycle
-import Database.active_sessions_db_client as active_sessions_db_client
+import Database.sessions.active_sessions_db_client as active_sessions_db_client
 
 # Configure logging once for the process before other components initialize
 configure_logging()
@@ -265,7 +265,7 @@ def _run_turn(query, progress_callback, execute_tools, turn_id):
     tool_summary = " ".join(f"[Called {name}]" for name in loop_result.tool_names)
     full_assistant_activity = f"{parsed_response} {tool_summary}".strip()
 
-    if not active_sessions_db_client.heartbeat(process_manager.session_id, (query, parsed_response)):
+    if not active_sessions_db_client.record_completed_turn(process_manager.session_id, (query, parsed_response)):
         log.error("Could not persist completed turn")
     from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
     if all(row["status"] == "succeeded" for row in executions.get_tool_executions(turn_id)):

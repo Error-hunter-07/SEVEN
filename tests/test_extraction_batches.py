@@ -6,7 +6,8 @@ import pytest
 
 @pytest.fixture
 def jobs(tmp_path, monkeypatch):
-    from Database import durable_jobs_db_client, local_db
+    from Database.jobs import durable_jobs_db_client
+    from Database import local_db
 
     conn = sqlite3.connect(tmp_path / "jobs.db")
     conn.row_factory = sqlite3.Row

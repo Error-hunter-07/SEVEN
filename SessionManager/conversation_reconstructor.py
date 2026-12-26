@@ -1,12 +1,13 @@
 """Reconstruct a timeline from completed chunk ranges and uncovered turns."""
-from Database import local_db
+from Database.sessions import session_turns_db_client
 
 
 def recovered_narrative(session):
-    chunks = session.get("chunk_summaries") or []
-    turns = local_db.get_connection().execute(
-        "SELECT number,question,answer FROM session_turns WHERE session_id=? ORDER BY number",
-        (session["session_id"],)).fetchall()
+    return reconstruct_timeline(session.get("chunk_summaries") or [],
+                                session_turns_db_client.get_turns(session["session_id"]))
+
+
+def reconstruct_timeline(chunks, turns):
     legacy = [item for item in chunks if isinstance(item, str)]
     if not turns:
         return [item if isinstance(item, str) else item["summary"] for item in chunks]

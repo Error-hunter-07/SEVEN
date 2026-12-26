@@ -1,5 +1,5 @@
 """Persist every turn and extract semantic facts in batches of five."""
-from Database import durable_jobs_db_client as jobs
+from Database.jobs import durable_jobs_db_client as jobs
 from LLMEngine.workers import durable_jobs_worker as durable_jobs
 from MemoryManagement.semantic_memory.memory_extractor import extract_and_store_batch
 

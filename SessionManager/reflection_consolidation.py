@@ -2,7 +2,7 @@
 
 import json
 
-import Database.working_memory_db_client as working_memory_db_client
+import Database.memory.working_memory_db_client as working_memory_db_client
 import LLMEngine.llm_request_lock as llm_request_lock
 from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
 from GlobalHelpers.config import settings

@@ -1,5 +1,5 @@
 """
-Database/working_memory_db_client.py
+Database/memory/working_memory_db_client.py
 
 MIGRATED: was Postgres, now embedded SQLite (Database/local_db.py).
 
@@ -335,3 +335,23 @@ def delete_working_memory(memory_id: str) -> bool:
         log.error("delete_working_memory(%s) error: %s", memory_id, e, exc_info=True)
         conn.rollback()
         return False
+
+
+def delete_expired(now: str) -> int:
+    conn = local_db.get_connection()
+    try:
+        cur = conn.execute(
+            "DELETE FROM working_memory WHERE expires_at IS NOT NULL AND expires_at <= ?",
+            (now,),
+        )
+        conn.commit()
+        deleted = cur.rowcount
+        if deleted:
+            log.info("Working memory prune: removed %d expired row(s).", deleted)
+        else:
+            log.debug("Working memory prune: nothing to prune.")
+        return deleted
+    except Exception as e:
+        log.error("prune_expired_working_memory error: %s", e, exc_info=True)
+        conn.rollback()
+        return 0

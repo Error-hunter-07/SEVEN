@@ -31,7 +31,7 @@ def test_configured_background_keeps_its_endpoint(monkeypatch):
 
 def test_completed_chunk_schedules_reflection(monkeypatch):
     # A persisted chunk schedules one replay-safe reflection job.
-    from Database import active_sessions_db_client as sessions
+    from Database.sessions import active_sessions_db_client as sessions
     from LLMEngine.workers import chunk_summary_worker as worker
     import uuid
 

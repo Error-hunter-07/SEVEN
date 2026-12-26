@@ -3,7 +3,8 @@ import uuid
 
 
 def test_sqlite_working_memory_roundtrip(isolated_data):
-    from Database import local_db, working_memory_db_client as memory
+    from Database import local_db
+    from Database.memory import working_memory_db_client as memory
     from pathlib import Path
 
     assert Path(local_db.DB_PATH).parent == Path(isolated_data)
@@ -16,12 +17,12 @@ def test_sqlite_working_memory_roundtrip(isolated_data):
 
 
 def test_session_snapshot_and_chunk_roundtrip():
-    from Database import active_sessions_db_client as sessions
+    from Database.sessions import active_sessions_db_client as sessions
 
     session = str(uuid.uuid4())
     sessions.start_session(session)
     try:
-        sessions.heartbeat(session)
+        sessions.record_completed_turn(session)
         assert sessions.save_full_conversation(session, [{"role": "user", "content": "hello"}])
         assert sessions.get_full_conversation(session)[0]["content"] == "hello"
         sessions.append_chunk_summary(session, "A test conversation.")
