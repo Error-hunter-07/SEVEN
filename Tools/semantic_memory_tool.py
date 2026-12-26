@@ -42,6 +42,13 @@ def store_semantic_memory(
         polarity=polarity,
         source="llm_tool_call",
     )
+    if mem_id and semantic_memory.is_available():
+        from ToolCalling.tool_result import ToolResult
+        saved = semantic_memory.get_by_ids([mem_id])
+        if not saved or saved[0]["metadata"].get("superseded_by"):
+            return ToolResult("unknown", "No current memory verified.")
+        if saved[0]["metadata"].get("pending_review"):
+            return ToolResult("pending_review", "Fact requires review.", record_id=mem_id)
     scratchpad_tool.add_scratchpad_tool_output(
         "store_semantic_memory",
         f"Stored semantic memory id={mem_id}: {text[:80]}" if mem_id

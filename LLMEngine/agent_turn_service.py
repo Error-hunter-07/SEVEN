@@ -12,8 +12,11 @@ from dataclasses import dataclass
 from SessionManager.session_context import SessionContext
 from Database import local_db
 from LLMEngine.agent_loop import AgentProgress
+from MemoryManagement.semantic_memory.memory_promotion_policy import is_explicit_request
 from PromptBuilder import prompt_builder
 from ToolCalling import tool_executor
+from ToolCalling.argument_validator import signature
+from ToolCalling.tool_call_parser import parse_tool_calls
 
 log = get_logger(__name__)
 CHUNK_INTERVAL_TURNS = 5
@@ -64,18 +67,30 @@ class AgentTurnService:
         answer = ""
         try:
             issues = []
+            denied = {}
+
             def dispatch(**kwargs):
                 results = tool_executor.execute_tool_calls(turn_id=tid, **kwargs)
-                for value in results.values():
+                calls = list(kwargs.get("native_tool_calls") or []) + parse_tool_calls(kwargs.get("text") or "")
+                for call, value in zip(calls, results.values(), strict=True):
                     outcome = json.loads(value)
-                    if outcome["status"] != "succeeded":
+                    identity = signature(call)
+                    if outcome["status"] == "succeeded":
+                        denied.pop(identity, None)
+                    elif outcome.get("error_code") == "DENIED":
+                        denied[identity] = call.get("tool") or call["function"]["name"]
+                    else:
                         issues.append(outcome.get("error_code") or outcome["status"])
                 return results
 
             loop = self._run_turn(query, progress, dispatch)
+            issues.extend(f"Restricted tool: {name}" for name in denied.values())
             answer = loop.final_text
             actions = tuple((r["name"], r["status"]) for r in executions.get_tool_executions(tid))
             failures = [name for name, status in actions if status != "succeeded"]
+            if is_explicit_request(query) and ("store_semantic_memory", "succeeded") not in actions:
+                issues.append("No verified long-term memory save")
+                answer = "I could not verify a long-term memory save."
             if issues and not failures:
                 failures = list(dict.fromkeys(issues))
             status = "partial" if failures else loop.status
@@ -171,6 +186,7 @@ class AgentTurnService:
 
         loop_result = run_agent_loop(
             initial_messages=request_messages, complete=complete,
+            explicit_memory=is_explicit_request(query),
             execute_tools=execute_tools,
             on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
         )

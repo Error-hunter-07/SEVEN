@@ -36,3 +36,29 @@ def test_single_owner():
         with pytest.raises(RuntimeError):
             with exclusive_owner():
                 pytest.fail("overlapping owner")
+
+
+
+def test_explicit_memory_requires_confirmation():
+    complete = Mock(return_value={"text": "I saved it."})
+    service = agent.AgentTurnService(uuid.uuid4().hex, complete)
+    result = service.ask_result("Remember that I like apples.")
+    assert result.status == "partial"
+    assert "I saved it" not in result.text
+    assert complete.call_count == 2
+    assert complete.call_args.kwargs["allowed_tool_names"] is None
+
+
+
+def test_retry_clears_only_same_planning_denial():
+    def read(key):
+        return {"id": key, "function": {"name": "get_scratchpad_state", "arguments": {}}}
+    for extra, expected in [([], "completed"), ([{"id": "other", "function": {
+            "name": "search_semantic_memory", "arguments": {"query": "another request"}}}], "partial")]:
+        complete = Mock(side_effect=[
+            {"native_calls": [read("planning")] + extra},
+            {"native_calls": [read("retry")]},
+            {"text": "Done"},
+        ])
+        service = agent.AgentTurnService(uuid.uuid4().hex, complete)
+        assert service.ask_result("check").status == expected

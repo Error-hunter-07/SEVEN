@@ -55,6 +55,7 @@ def run_agent_loop(
     execute_tools: ToolExecutor,
     on_progress: Callable[[AgentProgress], None] | None = None,
     max_iterations: int = MAX_TOOL_ITERATIONS_PER_TASK,
+    explicit_memory: bool = False,
 ) -> AgentLoopResult:
     """Run a task until the model stops requesting tools or the cap is hit.
 
@@ -90,10 +91,18 @@ def run_agent_loop(
         # The first decision is a planning-only phase: the model can write a
         # structured scratchpad plan but cannot execute task tools yet.
         planning_phase = iteration == 1
+        save_phase = explicit_memory and iteration == 2
+        allowed = PLANNING_TOOL_NAMES if planning_phase else None
+        if save_phase:
+            working_messages.append({"role": "user", "content": (
+                "The original request explicitly asked for long-term memory. "
+                "Use store_semantic_memory for the requested lasting fact if clear and eligible. "
+                "If uncertain, ask for clarification. Do not claim success without a receipt."
+            )})
         response = complete(
             working_messages,
             use_tools=True,
-            allowed_tool_names=PLANNING_TOOL_NAMES if planning_phase else None,
+            allowed_tool_names=allowed,
         )
         text = response.get("text") or ""
         native_calls = response.get("native_calls") or []
@@ -104,6 +113,9 @@ def run_agent_loop(
             if "<tool_call" in text or "<|tool_call" in text:
                 text = "The response was truncated. No further tool actions were executed."
         if not native_calls and not tag_calls:
+            if (planning_phase and explicit_memory and max_iterations > 1 and text.strip()
+                    and response.get("finish_reason") != "length"):
+                continue
             final_text = strip_tool_call_tags(text or "").strip()
             if not final_text:
                 final_text = "I couldn't determine a completed response for this task."
@@ -142,7 +154,7 @@ def run_agent_loop(
         tool_results = execute_tools(
             text=text,
             native_tool_calls=native_calls,
-            allowed_tool_names=PLANNING_TOOL_NAMES if planning_phase else None,
+            allowed_tool_names=allowed,
         )
         # Transport IDs are opaque. Classify by the actual native IDs.
         native_ids = {call.get("id", "") for call in native_calls}
