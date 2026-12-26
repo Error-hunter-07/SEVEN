@@ -5,7 +5,7 @@ All configuration for the Knowledge Graph sleep pipeline in one place.
 
 WHAT LIVES HERE vs Database/knowledge_graph/kg_constants.py:
   Database/knowledge_graph/kg_constants.py — DB-layer constants: NODE_TYPES, RELATION_TYPES,
-      _STOPWORDS, _now(), _new_id(). Only the DB client files import from there.
+      STOPWORDS, _now(), _new_id(). Only the DB client files import from there.
 
   This file — pipeline-layer constants: everything the sleep pipeline
       (memory_selector, entity_extractor, entity_resolver, subgraph_retriever,
@@ -30,7 +30,7 @@ PROMPTS:
 from __future__ import annotations
 
 # Re-export from DB layer so pipeline code has one import point
-from Database.knowledge_graph.kg_constants import NODE_TYPES, RELATION_TYPES, _STOPWORDS  # noqa: F401
+from Database.knowledge_graph.kg_constants import NODE_TYPES, RELATION_TYPES, STOPWORDS  # noqa: F401
 
 
 # ===========================================================================

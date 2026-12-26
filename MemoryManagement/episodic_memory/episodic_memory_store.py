@@ -50,7 +50,7 @@ cross-references — don't require a migration later):
 import json
 import time
 import uuid
-from Database import episode_archive
+from Database.memory import episode_archive_db_client
 from datetime import datetime, timezone
 
 from GlobalHelpers.logger import get_logger
@@ -135,6 +135,10 @@ def _get_db():
     return chroma_module.episodic_memory_db
 
 
+def is_available() -> bool:
+    return _get_db() is not None
+
+
 def insert_episode(
     session_id,
     title,
@@ -188,7 +192,7 @@ def search_episodes(query: str, k: int = 5) -> list[dict]:
     db = _get_db()
     if db is None:
         return []
-    hidden = episode_archive.archived_ids()
+    hidden = episode_archive_db_client.archived_ids()
     results = db.search(query=query, k=k + len(hidden))
     return [_row_from_result(r) for r in results if r["id"] not in hidden][:k]
 
@@ -205,8 +209,8 @@ def get_recent_episodes(limit: int = 5) -> list[dict]:
     db = _get_db()
     if db is None:
         return []
-    raw = db.get_by_metadata(where={}) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    raw = db.get_by_metadata(where={})
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0, reverse=True)
     return rows[:limit]
@@ -226,8 +230,8 @@ def get_oldest_episodes(limit: int = 5) -> list[dict]:
     db = _get_db()
     if db is None:
         return []
-    raw = db.get_by_metadata(where={}) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    raw = db.get_by_metadata(where={})
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0)  # ascending = oldest first
     return rows[:limit]
@@ -241,8 +245,8 @@ def get_episodes_by_session(session_id: str) -> list[dict]:
     db = _get_db()
     if db is None or not session_id:
         return []
-    raw = db.get_by_metadata(where={"session_id": session_id}) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    raw = db.get_by_metadata(where={"session_id": session_id})
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0, reverse=True)
     return rows
@@ -303,8 +307,8 @@ def get_episodes_filtered(
     where = {}
     if cutoff_epoch is not None:
         where = {"start_time_epoch": {"$gte": cutoff_epoch}}
-    raw = db.get_by_metadata(where=where) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    raw = db.get_by_metadata(where=where)
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0, reverse=(mode != "oldest"))
     return rows[:limit]
@@ -319,8 +323,8 @@ def get_episodes_by_decay_count(decay_count: int, older_than_epoch: float, limit
     if db is None:
         return []
     where = {"$and": [{"decay_count": decay_count}, {"start_time_epoch": {"$lt": older_than_epoch}}]}
-    raw = db.get_by_metadata(where=where) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    raw = db.get_by_metadata(where=where)
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0)
     if limit is not None:
@@ -329,21 +333,9 @@ def get_episodes_by_decay_count(decay_count: int, older_than_epoch: float, limit
 
 
 def delete_episodes(ids: list[str]) -> bool:
-    """Hard delete — only ever called by the decay lifecycle immediately
-    after the rows named in `ids` have been successfully merged into a
-    new summary row."""
+    """Explicit hard delete. Consolidation uses archival instead."""
     db = _get_db()
-    if db is None:
-        return False
-    if not ids:
-        return True
-    if hasattr(db, "delete_many"):
-        return db.delete_many(ids)
-    # Fallback for a backend without batch delete
-    ok = True
-    for episode_id in ids:
-        ok = db.delete(episode_id) and ok
-    return ok
+    return db is not None and (not ids or db.delete_many(ids))
 
 
 def mark_recalled(episode_id: str) -> None:

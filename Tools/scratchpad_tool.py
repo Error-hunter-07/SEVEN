@@ -19,7 +19,7 @@ so the LLM can see the result of its own actions on the next turn.
 import re
 
 import MemoryManagement.shortterm_memory.scratchpad as scratchpad
-import MemoryManagement.shortterm_memory.summarizer as summarizer
+import MemoryManagement.shortterm_memory.conversation_summarizer as summarizer
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)

@@ -10,7 +10,7 @@ Two tools are exposed to the LLM:
   2. search_semantic_memory — search past memories by topic
 """
 
-from MemoryManagement.semantic_memory.semantic_memory import semantic_memory  # FIX 2: singleton
+from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory  # FIX 2: singleton
 import Tools.scratchpad_tool as scratchpad_tool
 
 
@@ -61,7 +61,7 @@ def search_semantic_memory(query: str, k: int = 5) -> str:
 
     # FIX 1: pass update_access=True here — this is an explicit LLM search,
     # so bumping access_count is appropriate and intentional.
-    if semantic_memory._db is None:
+    if not semantic_memory.is_available():
         raise RuntimeError("Semantic memory unavailable")
     results = semantic_memory.retrieve(query=query, k=k, update_access=True)
 

@@ -12,12 +12,12 @@ from SessionManager.session_recovery import recover_stale_sessions, render_conve
 from SessionManager.reflection_consolidation import consolidate_reflections
 
 from MemoryManagement.shortterm_memory.scratchpad import scratchpad
-from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
+from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory
 import SessionManager.session_memory_tracker as session_memory_tracker
-import Database.active_sessions_db_client as active_sessions_db_client
-import Database.knowledge_graph.kg_sleep_queue_client as kg_sleep_queue_client
+import Database.sessions.active_sessions_db_client as active_sessions_db_client
+import Database.knowledge_graph.kg_sleep_queue_db_client as kg_sleep_queue_db_client
 import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
-import MemoryManagement.episodic_memory.summarizer as episodic_summarizer
+import MemoryManagement.episodic_memory.episode_summarizer as episodic_summarizer
 import LLMEngine.workers.reflection_worker as reflection_worker
 from GlobalHelpers.logger import get_logger, set_session_id, attach_session_file_handler
 
@@ -42,7 +42,7 @@ def on_session_end(session_id: str) -> None:
     session has been closed once, is_session_active() returns False and
     every subsequent call is a fast no-op.
     """
-    from Database import durable_jobs_db_client
+    from Database.jobs import durable_jobs_db_client
     # CHANGED: A timed-out chunk still needs its session row on replay.
     if durable_jobs_db_client.has_pending_session_jobs("chunk", session_id):
         log.warning("Keeping session %s for pending durable chunk jobs.", session_id)
@@ -98,7 +98,7 @@ def on_session_end(session_id: str) -> None:
         turn_count = active_sessions_db_client.get_turn_count(session_id)
         started_at = active_sessions_db_client.get_started_at(session_id) or _now()
         ended_at = _now()
-        related_semantic_ids = session_memory_tracker.get_and_clear(session_id)
+        related_semantic_ids = session_memory_tracker.get_session_memory_ids(session_id)
         chunk_summaries = active_sessions_db_client.get_chunk_summaries(session_id)
         if turn_count >= 2:
             reflection_context = chunk_summaries or [
@@ -139,7 +139,7 @@ def on_session_end(session_id: str) -> None:
 
             conversation_text = "\n\n".join(chunk_summaries) or render_conversation_snippet(
                 active_sessions_db_client.get_full_conversation(session_id))
-            if not session_finalization.finalize(conversation_text,
+            if not session_finalization.finalize_session(conversation_text,
                 session_id=session_id,
                 title=summary_result["title"],
                 summary=summary_result["summary"],

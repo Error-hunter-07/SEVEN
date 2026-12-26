@@ -1,12 +1,12 @@
 """Recover interrupted sessions from their persisted snapshots."""
 
-from SessionManager import session_finalization, turn_coverage
+from SessionManager import session_finalization, conversation_reconstructor
 from datetime import datetime, timezone
 
-import Database.active_sessions_db_client as active_sessions_db_client
-import Database.knowledge_graph.kg_sleep_queue_client as kg_sleep_queue_client
+import Database.sessions.active_sessions_db_client as active_sessions_db_client
+import Database.knowledge_graph.kg_sleep_queue_db_client as kg_sleep_queue_db_client
 import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
-import MemoryManagement.episodic_memory.summarizer as episodic_summarizer
+import MemoryManagement.episodic_memory.episode_summarizer as episodic_summarizer
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -55,7 +55,7 @@ def recover_stale_sessions(current_session_id: str) -> None:
 
     for stale in stale_sessions:
         try:
-            from Database import durable_jobs_db_client
+            from Database.jobs import durable_jobs_db_client
             if durable_jobs_db_client.has_pending_session_jobs("chunk", stale["session_id"]):
                 log.warning("Deferring recovery of %s until its chunks finish.", stale["session_id"])
                 continue
@@ -79,11 +79,11 @@ def finalize_crashed_session(stale_row: dict) -> None:
         version's docstring called an "acceptable loss".
     """
     stale_session_id = stale_row["session_id"]
-    if session_finalization.resume(stale_session_id) is not None:
+    if session_finalization.resume_finalization(stale_session_id) is not None:
         return
     turn_count = int(stale_row.get("turn_count") or 0)
 
-    chunk_summaries = turn_coverage.recovered_narrative(stale_row)
+    chunk_summaries = conversation_reconstructor.recovered_narrative(stale_row)
     conversation_snippet = ""
     messages = stale_row.get("full_conversation") or []
     if not chunk_summaries:
@@ -118,7 +118,7 @@ def finalize_crashed_session(stale_row: dict) -> None:
         turn_count=turn_count,
     )
 
-    session_finalization.finalize(
+    session_finalization.finalize_session(
         "\n\n".join(chunk_summaries) or conversation_snippet,
         session_id=stale_session_id,
         title=summary_result["title"],

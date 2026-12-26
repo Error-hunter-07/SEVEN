@@ -38,9 +38,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from typing import Optional
-import requests
+from LLMEngine.completion_client import CompletionTimeout
 
-import LLMEngine.llm_request_lock as llm_request_lock
+from LLMEngine.llama_cpp_client import client as completion_client
 from GlobalHelpers.config import settings
 from GlobalHelpers.logger import get_logger
 from KnowledgeGraph.constants import (
@@ -395,7 +395,7 @@ def extract_entities_from_bundle(
     )
 
     try:
-        response = llm_request_lock.post_completion(
+        response = completion_client.complete(
             {
                 "model":    settings.llm_model,
                 "messages": [
@@ -409,17 +409,10 @@ def extract_entities_from_bundle(
             role    = "main",
             timeout = ENTITY_EXTRACTION_TIMEOUT,
         )
-        response.raise_for_status()
-        raw = (
-            response.json()
-            .get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            .strip()
-        )
+        raw = response.content.strip()
 
         # Adding Retry logs
-    except requests.exceptions.Timeout as e:
+    except CompletionTimeout as e:
         # FIX: `retries += 1` is an assignment, so Python treated `retries`
         # as a local name here and raised UnboundLocalError on every
         # timeout (it's only assigned at module scope) — meaning a slow

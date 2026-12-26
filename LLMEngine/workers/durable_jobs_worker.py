@@ -2,9 +2,12 @@
 import threading
 import time
 import uuid
+from collections.abc import Callable
 
-from Database import durable_jobs_db_client as jobs
+from Database.jobs import durable_jobs_db_client as jobs
 from GlobalHelpers.logger import get_logger
+
+JobHandler = Callable[[dict, str], None]
 
 log = get_logger(__name__)
 _wake = threading.Condition()
@@ -34,7 +37,7 @@ def _renew(job_id, owner, stopped):
             log.exception("Could not renew job lease %s", job_id)
 
 
-def _run(kind, handler):
+def _run(kind: str, handler: JobHandler):
     owner = uuid.uuid4().hex
     while True:
         try:
@@ -73,7 +76,7 @@ def _run(kind, handler):
                 _wake.wait(timeout=2)
 
 
-def start(kind, handler):
+def start(kind: str, handler: JobHandler) -> None:
     with _wake:
         if kind not in _workers:
             thread = threading.Thread(target=_run, args=(kind, handler), daemon=True,

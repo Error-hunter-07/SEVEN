@@ -1,86 +1,8 @@
+"""SQLite schema, thread-local connections and transaction boundaries.
+
+Every table has one initializer registered in _ensure_schema. Schema setup
+is retryable and runs on application startup or first connection.
 """
-Database/local_db.py
-
-Single embedded SQLite database for the app's local structured storage.
-Holds two tables now: working_memory and active_sessions.
-
-CHANGED: episodic_memory is no longer a SQLite table. It moved to its
-own ChromaDB collection (MemoryManagement/episodic_memory/episodic_memory_store.py)
-because its primary access pattern is semantic search ("what did we
-discuss about X"), not exact-match lookup — the same reasoning that
-keeps working_memory and active_sessions in SQLite (always looked up by
-session_id/id, never by meaning) but puts semantic_memory in Chroma.
-Running a parallel SQLite copy of the same data alongside the Chroma
-collection would have been pure redundancy, not defense in depth.
-
-CHANGED: active_sessions gained three columns to make crash recovery
-genuinely useful instead of a last-resort guess:
-  - chunk_summaries: rolling 5-turn summaries, written live during the
-    session (see LLMEngine/workers/chunk_summary_worker.py), so a crash mid-way
-    through a long session still has real narrative content to recover
-    from, not just whatever's in working_memory.
-  - full_conversation: the raw message history, overwritten each turn,
-    as the last-resort fallback if even chunk summarization hasn't
-    caught up yet (e.g. a crash in the first 4 turns).
-  - related_semantic_memory_ids: which semantic-memory facts were
-    created during this session, persisted turn-by-turn instead of only
-    living in an in-memory dict (SessionManager/session_memory_tracker.py)
-    that a crash would simply lose.
-
-ADDED (Knowledge Graph — Phase 1):
-  Six new tables prefixed `kg_` live in the same SQLite file. The KG is
-  a relationship layer over the existing memory stack — it never
-  duplicates memory content, only links concepts to each other and back
-  to the memories that support them.
-
-  kg_nodes          — one row per stable concept (Person, Technology,
-                       Project, …). The canonical entity store.
-  kg_edges          — directed relationships between nodes.
-                       source --[relation]--> target, with confidence,
-                       weight, active flag, and evidence memory ids.
-  kg_node_aliases   — alternative names for a node (postgres, pgsql,
-                       "postgres db" all map to the PostgreSQL node).
-                       Powers the O(1) alias index used during entity
-                       resolution so the LLM never needs to scan nodes.
-  kg_node_keywords  — inverted keyword index. Each meaningful word from
-                       a node's name/heading maps to the node id. Lets
-                       candidate generation find nodes without embeddings
-                       for 95%+ of queries.
-  kg_memory_nodes   — link table between episodic/semantic memory ids
-                       and graph nodes. Lets Seven trace any graph
-                       relationship back to the raw memories that
-                       established it ("why do you think I use Postgres?").
-  kg_graph_logs     — append-only audit log of every graph operation
-                       (insert_node, insert_edge, merge_node, etc.).
-                       Versioning without a full diff engine — the log
-                       IS the version history.
-
-  All six tables follow the same _ensure_*_schema() pattern as the
-  existing tables and are registered in _ensure_schema() so they are
-  created on startup alongside working_memory and active_sessions.
-
-ADDED (Knowledge Graph — sleep queue):
-  kg_sleep_queue     — durable hand-off table between a session ending
-                       and the sleep pipeline processing it. Populated
-                       in SessionManager/session_lifecycle.py's
-                       on_session_end (and crash recovery's
-                       session_recovery.finalize_crashed_session) BEFORE the
-                       active_sessions row is deleted, so the session's
-                       episodic id, semantic memory ids, and narrative
-                       text all survive past close_session(). The sleep
-                       pipeline reads pending rows from here instead of
-                       reconstructing session context from ChromaDB
-                       metadata after the fact. A row is only deleted
-                       (or its processed_at stamped) once the sleep
-                       pipeline has actually consumed it, so
-                       count_pending() also doubles as "how many
-                       sessions are waiting to be processed".
-
-SCHEMA INIT: each table has its own _ensure_*_schema() function. All required
-definitions must succeed before the database is marked ready. A failure
-names the table and leaves initialization available for a later retry.
-"""
-
 import sqlite3
 import os
 import threading
@@ -90,7 +12,6 @@ from GlobalHelpers.logger import get_logger
 log = get_logger(__name__)
 
 DB_DIR = os.environ.get("SEVEN_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-os.makedirs(DB_DIR, exist_ok=True)
 DB_PATH = os.path.join(DB_DIR, "seven_local.db")
 
 _local = threading.local()
@@ -99,6 +20,7 @@ _schema_ready = False
 
 
 def _create_connection() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA foreign_keys=ON;")
@@ -111,6 +33,7 @@ def get_connection() -> sqlite3.Connection:
     if override is not None:
         return override
     if getattr(_local, "conn", None) is None:
+        _ensure_schema()
         _local.conn = _create_connection()
     return _local.conn
 
@@ -246,28 +169,6 @@ def _ensure_active_sessions_schema(conn: sqlite3.Connection) -> None:
     """
     conn.executescript(
         """
-        CREATE TABLE IF NOT EXISTS agent_turns (
-            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, query TEXT NOT NULL,
-            status TEXT NOT NULL, created REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS tool_executions (
-            id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES agent_turns(id),
-            name TEXT NOT NULL, arguments TEXT NOT NULL, status TEXT NOT NULL,
-            result TEXT, created REAL NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS executions_by_turn ON tool_executions(turn_id);
-        CREATE TABLE IF NOT EXISTS episode_archive (
-            episode_id TEXT PRIMARY KEY, replacement TEXT NOT NULL, eligible_after REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS session_turns (
-            session_id TEXT NOT NULL, number INTEGER NOT NULL,
-            question TEXT NOT NULL, answer TEXT NOT NULL,
-            PRIMARY KEY(session_id, number)
-        );
-        CREATE TABLE IF NOT EXISTS session_finalizations (
-            session_id TEXT PRIMARY KEY, stage TEXT NOT NULL, payload TEXT NOT NULL,
-            episode_id TEXT
-        );
         CREATE TABLE IF NOT EXISTS active_sessions (
             session_id                    TEXT PRIMARY KEY,
             started_at                    TEXT NOT NULL,
@@ -682,7 +583,7 @@ def _ensure_kg_sleep_queue_schema(conn: sqlite3.Connection) -> None:
                               ChromaDB without re-deriving it.
       semantic_memory_ids   — JSON list of ChromaDB semantic_memory ids
                               created during this session (from
-                              session_memory_tracker.get_and_clear()).
+                              session_memory_tracker.get_session_memory_ids()).
                               Lets the pipeline fetch each fact's text
                               individually via semantic_memory.get_by_ids().
       conversation_text     — chunk_summaries joined into one string, or
@@ -741,6 +642,58 @@ def _ensure_durable_jobs_schema(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS durable_jobs_ready
             ON durable_jobs(kind, state, available);
+    """)
+
+
+def _ensure_agent_turns_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS agent_turns (
+            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, query TEXT NOT NULL,
+            status TEXT NOT NULL, created REAL NOT NULL
+        );
+    """)
+
+
+def _ensure_tool_executions_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS tool_executions (
+            id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES agent_turns(id),
+            name TEXT NOT NULL, arguments TEXT NOT NULL, status TEXT NOT NULL,
+            result TEXT, created REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS executions_by_turn ON tool_executions(turn_id);
+    """)
+
+
+def _ensure_episode_archive_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS episode_archive (
+            episode_id TEXT PRIMARY KEY, replacement TEXT NOT NULL, eligible_after REAL NOT NULL
+        );
+    """)
+
+
+def _ensure_session_turns_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS session_turns (
+            session_id TEXT NOT NULL, number INTEGER NOT NULL,
+            question TEXT NOT NULL, answer TEXT NOT NULL,
+            PRIMARY KEY(session_id, number)
+        );
+    """)
+
+
+def _ensure_session_finalizations_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS session_finalizations (
+            session_id TEXT PRIMARY KEY, stage TEXT NOT NULL, payload TEXT NOT NULL,
+            episode_id TEXT
+        );
+    """)
+
+
+def _ensure_chunk_receipts_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
         CREATE TABLE IF NOT EXISTS chunk_receipts (
             id TEXT PRIMARY KEY, summary TEXT NOT NULL
         );
@@ -775,6 +728,12 @@ def _ensure_schema() -> None:
                 ("kg_graph_logs",    _ensure_kg_graph_logs_schema),
                 ("kg_sleep_queue",   _ensure_kg_sleep_queue_schema),
                 ("durable_jobs",     _ensure_durable_jobs_schema),
+                ("agent_turns", _ensure_agent_turns_schema),
+                ("tool_executions", _ensure_tool_executions_schema),
+                ("episode_archive", _ensure_episode_archive_schema),
+                ("session_turns", _ensure_session_turns_schema),
+                ("session_finalizations", _ensure_session_finalizations_schema),
+                ("chunk_receipts", _ensure_chunk_receipts_schema),
             ):
                 try:
                     fn(conn)
@@ -797,4 +756,6 @@ def _ensure_schema() -> None:
         _schema_ready = True
 
 
-_ensure_schema()
+def initialize():
+    """Prepare all tables explicitly at application startup."""
+    _ensure_schema()

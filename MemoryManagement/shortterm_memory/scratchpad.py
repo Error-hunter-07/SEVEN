@@ -19,7 +19,7 @@ State structure:
 
 import json
 
-from .summarizer import compiled_scratchpad_memory
+from .conversation_summarizer import compiled_scratchpad_memory
 
 
 class Scratchpad:

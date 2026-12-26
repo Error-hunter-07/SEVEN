@@ -48,11 +48,11 @@ RETURN CONVENTIONS:
 from __future__ import annotations
 
 import json
-import requests
+from LLMEngine.completion_client import CompletionTimeout
 from dataclasses import dataclass, field
 from typing import Optional
 
-import LLMEngine.llm_request_lock as llm_request_lock
+from LLMEngine.llama_cpp_client import client as completion_client
 from GlobalHelpers.config import settings
 from GlobalHelpers.logger import get_logger
 from KnowledgeGraph.constants import (
@@ -293,7 +293,7 @@ def propose_operations(
     )
 
     try:
-        response = llm_request_lock.post_completion(
+        response = completion_client.complete(
             {
                 "model": settings.llm_model,
                 "messages": [
@@ -307,15 +307,8 @@ def propose_operations(
             role="main",
             timeout=OPERATION_PROPOSAL_TIMEOUT,
         )
-        response.raise_for_status()
-        raw = (
-            response.json()
-            .get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            .strip()
-        )
-    except requests.exceptions.Timeout as e:
+        raw = response.content.strip()
+    except CompletionTimeout as e:
         retries += 1
         log.warning(
             "propose_operations: LLM call timed out, retry count = %s", retries,

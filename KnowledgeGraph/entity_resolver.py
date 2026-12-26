@@ -48,6 +48,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
+from KnowledgeGraph.keyword_extractor import extract_keywords
 import Database.knowledge_graph.kg_db_client as kg
 from GlobalHelpers.logger import get_logger
 from KnowledgeGraph.constants import MIN_ENTITY_CONFIDENCE, MERGE_CONFIDENCE_THRESHOLD
@@ -87,7 +88,7 @@ def _keyword_score(entity, node):
     Compute Jaccard similarity between the entity's extracted keywords
     and the node's stored keywords. Returns 0.0 if either set is empty.
     """
-    ek = set(kg._extract_keywords(entity.name, entity.heading))
+    ek = set(extract_keywords(entity.name, entity.heading))
     if not ek:
         return 0.0
     nk = set(kg.get_keywords_for_node(node["id"]))
@@ -108,7 +109,7 @@ def _best_keyword_match(entity):
 
     Returns (node, score) or None if no match is close enough.
     """
-    keywords = kg._extract_keywords(entity.name, entity.heading)
+    keywords = extract_keywords(entity.name, entity.heading)
     if not keywords:
         return None
 

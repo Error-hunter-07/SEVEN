@@ -40,7 +40,7 @@ RELATION_TYPES = frozenset({
     "contradicts",
 })
 
-_STOPWORDS = frozenset({
+STOPWORDS = frozenset({
     "a", "an", "the", "and", "or", "but", "in", "on", "at", "to",
     "for", "of", "with", "by", "from", "is", "was", "are", "were",
     "be", "been", "being", "have", "has", "had", "do", "does", "did",
@@ -50,9 +50,9 @@ _STOPWORDS = frozenset({
 })
 
 
-def _now() -> str:
+def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _new_id() -> str:
+def generate_id() -> str:
     return str(uuid.uuid4())

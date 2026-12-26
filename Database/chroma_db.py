@@ -21,45 +21,7 @@ so all subsequent startups are instant.
 import os
 import logging
 
-os.environ["CUDA_VISIBLE_DEVICES"] = ""
-os.environ["ANONYMIZED_TELEMETRY"] = "FALSE"
-os.environ["CHROMA_ANONYMIZED_TELEMETRY"] = "FALSE"
-
-_base = os.path.dirname(os.path.abspath(__file__))
-_project_root = os.path.dirname(_base)
-_cache = os.path.join(_project_root, ".cache", "st")
-os.makedirs(_cache, exist_ok=True)
-os.environ["SENTENCE_TRANSFORMERS_HOME"] = _cache
-os.environ["HF_HOME"] = _cache
-
-# CHANGED: Stop sentence-transformers from pinging HuggingFace Hub on
-# every startup to check whether cached model files are current.
-#
-# Root cause: huggingface_hub fires HEAD requests for every model file
-# on every load to validate the local cache against the server — 20+
-# network round trips even when nothing has changed. This adds ~10s to
-# startup and breaks entirely when offline.
-#
-# Fix: set HF_HUB_OFFLINE=1 and TRANSFORMERS_OFFLINE=1 unconditionally
-# so the HF library never touches the network. Both flags must be set
-# here, at module level, BEFORE any HF/sentence-transformers import
-# happens — setting them after the library is imported has no effect
-# because huggingface_hub reads these flags once at import time.
-#
-# First-run handling: if the model is not yet cached, the offline load
-# will raise huggingface_hub.errors.OfflineModeIsEnabled (or OSError on
-# older versions). _init_chroma() catches this, temporarily lifts the
-# flag, downloads the model, then re-enables offline mode so the NEXT
-# startup (and all future ones) are instant.
-os.environ["HF_HUB_OFFLINE"] = "1"
-os.environ["TRANSFORMERS_OFFLINE"] = "1"
-
-# Suppress progress bars and noisy logs from sentence-transformers /
-# transformers. Set before any import of those libraries.
-logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
-logging.getLogger("transformers").setLevel(logging.WARNING)
-
-from VectorDBClient.ChromaClient import ChromaClient
+from VectorDBClient.chroma_client import ChromaClient
 import threading
 from GlobalHelpers.logger import get_logger
 from GlobalHelpers.config import settings
@@ -161,7 +123,40 @@ def _init_chroma():
         _chroma_ready.set()  # always signal, even on failure
 
 
-threading.Thread(target=_init_chroma, daemon=True, name="ChromaInit").start()
+_init_lock = threading.Lock()
+_init_thread = None
+
+
+def start():
+    """Start embedding initialization once, never as an import side effect."""
+    global _init_thread
+    with _init_lock:
+        if _init_thread is None:
+            _configure_embeddings()
+            _init_thread = threading.Thread(target=_init_chroma, daemon=True, name="ChromaInit")
+            _init_thread.start()
+
+
+def _configure_embeddings():
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    os.environ["ANONYMIZED_TELEMETRY"] = "FALSE"
+    os.environ["CHROMA_ANONYMIZED_TELEMETRY"] = "FALSE"
+
+    _base = os.path.dirname(os.path.abspath(__file__))
+    _project_root = os.path.dirname(_base)
+    _cache = os.path.join(_project_root, ".cache", "st")
+    os.makedirs(_cache, exist_ok=True)
+    os.environ["SENTENCE_TRANSFORMERS_HOME"] = _cache
+    os.environ["HF_HOME"] = _cache
+
+    # Configure offline mode before importing the embedding library.
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+
+    # Suppress progress bars and noisy logs from sentence-transformers /
+    # transformers. Set before any import of those libraries.
+    logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
+    logging.getLogger("transformers").setLevel(logging.WARNING)
 
 
 def wait_for_chroma(timeout: float = 120.0) -> bool:
@@ -170,4 +165,5 @@ def wait_for_chroma(timeout: float = 120.0) -> bool:
     the first query, not at import time. Returns True if ready, False
     if timed out.
     """
-    return _chroma_ready.wait(timeout=timeout)
+    return (_chroma_ready.wait(timeout=timeout) and semantic_memory_db is not None
+            and episodic_memory_db is not None)

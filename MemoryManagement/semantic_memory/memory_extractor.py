@@ -6,7 +6,7 @@ Takes the raw user message + assistant reply, calls the local LLM to extract
 Extraction is a SEPARATE small LLM call — not part of the main conversation.
 We NEVER embed raw chat logs.  We embed distilled fact sentences only.
 
-All calls route through LLMEngine.llm_request_lock, since the local server
+All calls route through LLMEngine.request_scheduler, since the local server
 runs --parallel 1 and can't process concurrent requests; going through the
 shared lock keeps this extractor's calls from racing the main chat turn or
 the episodic summarizer/chunk-summarizer.
@@ -15,13 +15,13 @@ the episodic summarizer/chunk-summarizer.
 from __future__ import annotations
 
 import json
-import requests
-from MemoryManagement.semantic_memory import promotion
+from LLMEngine.completion_client import CompletionError
+from MemoryManagement.semantic_memory import memory_promotion_policy as promotion
 
-from MemoryManagement.semantic_memory.semantic_memory import semantic_memory  # FIX 2: singleton
+from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory  # FIX 2: singleton
 from GlobalHelpers.logger import get_logger
 from GlobalHelpers.config import settings
-import LLMEngine.llm_request_lock as llm_request_lock
+from LLMEngine.llama_cpp_client import client as completion_client
 
 log = get_logger(__name__)
 
@@ -57,7 +57,7 @@ If there is nothing worth remembering, respond with an empty array: []
 
 def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
     """Extract facts from an ordered batch in one model request."""
-    turns = [t for t in turns if t[0] and not promotion.temporary(t[0])]
+    turns = [t for t in turns if t[0] and not promotion.is_temporary_instruction(t[0])]
     if not turns:
         return
 
@@ -75,7 +75,7 @@ def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
     facts = _extract_facts_from_snippet(conversation_snippet, strict=strict)
     for fact in facts:
         memory_text = fact.get("memory", "").strip()
-        if not promotion.eligible(memory_text, "conversation", fact.get("scope", "user")):
+        if not promotion.is_eligible_for_promotion(memory_text, "conversation", fact.get("scope", "user")):
             continue
         stored = semantic_memory.store(
             text=memory_text,
@@ -91,7 +91,7 @@ def extract_and_store_batch(turns: list[tuple[str, str]], strict=False) -> None:
 # extract_and_store and extract_and_store_batch can share it:
 def _extract_facts_from_snippet(conversation_snippet: str, strict=False) -> list[dict]:
     try:
-        response = llm_request_lock.post_completion(
+        response = completion_client.complete(
             {
                 "model": settings.background_llm_model,
                 "messages": [
@@ -105,10 +105,9 @@ def _extract_facts_from_snippet(conversation_snippet: str, strict=False) -> list
             role="background",
             timeout=30,
         )
-        response.raise_for_status()
-        raw_text = response.json().get("choices", [{}])[0].get("message", {}).get("content") or ""
+        raw_text = response.content
         return _parse_json_array(raw_text, strict=strict)
-    except requests.exceptions.RequestException as e:
+    except CompletionError as e:
         log.error("LLM call failed: %s", e, exc_info=True)
         if strict:
             raise

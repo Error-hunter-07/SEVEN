@@ -34,7 +34,7 @@ preserve the narrative arc of self-correction across a session.
 
 LLM CALLS
 ---------
-All calls route through llm_request_lock.post_completion(role="background")
+All calls route through completion_client.complete(role="background")
 — same as episodic summarizer and chunk summary worker — so this worker
 never races the main chat turn or the extraction worker for the local
 server's single processing slot.
@@ -103,8 +103,8 @@ from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from typing import Optional
 
-import LLMEngine.llm_request_lock as llm_request_lock
-import Database.working_memory_db_client as working_memory_db_client
+from LLMEngine.llama_cpp_client import client as completion_client
+import Database.memory.working_memory_db_client as working_memory_db_client
 from GlobalHelpers.config import settings
 from GlobalHelpers.logger import get_logger
 
@@ -256,7 +256,7 @@ def _call_llm(job: _ReflectionJob):
     """
     user_content = _build_user_content(job)
     try:
-        response = llm_request_lock.post_completion(
+        response = completion_client.complete(
             {
                 "model":    settings.background_llm_model,
                 "messages": [
@@ -270,14 +270,7 @@ def _call_llm(job: _ReflectionJob):
             role    = "background",
             timeout = _REQUEST_TIMEOUT,
         )
-        response.raise_for_status()
-        raw = (
-            response.json()
-            .get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            .strip()
-        )
+        raw = response.content.strip()
     except Exception as e:
         log.error("reflection_worker LLM call failed: %s", e, exc_info=True)
         return None

@@ -24,7 +24,7 @@ never silently drift apart in behavior.
 """
 
 import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
-from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
+from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory
 import Tools.scratchpad_tool as scratchpad_tool
 from GlobalHelpers.logger import get_logger
 
@@ -115,7 +115,7 @@ def search_episodic_memory(query: str, k: int = 3) -> str:
         A formatted string of matched episodes with their linked facts,
         or a 'no results' message.
     """
-    if episodic_memory_store._get_db() is None:
+    if not episodic_memory_store.is_available():
         raise RuntimeError("Episodic memory unavailable")
     output = search_and_compile_episodic_context(query, k=k, strict=True)
     if not output:
@@ -151,7 +151,7 @@ def browse_episodic_memory(
         A formatted string of matched episodes with their linked facts,
         or a 'no results' message.
     """
-    if episodic_memory_store._get_db() is None:
+    if not episodic_memory_store.is_available():
         raise RuntimeError("Episodic memory unavailable")
     try:
         episodes = episodic_memory_store.get_episodes_filtered(
