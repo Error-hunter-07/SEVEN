@@ -7,16 +7,21 @@ from types import ModuleType
 import pytest
 
 
+# Configure isolation before test modules are collected. Import-time database
+# constants must never capture the user's application data directory.
+_test_directory = tempfile.TemporaryDirectory(prefix="seven-tests-", ignore_cleanup_errors=True)
+_previous_data_dir = os.environ.get("SEVEN_DATA_DIR")
+os.environ["SEVEN_DATA_DIR"] = _test_directory.name
+
+
 @pytest.fixture(scope="session", autouse=True)
 def isolated_data():
-    with tempfile.TemporaryDirectory(prefix="seven-tests-", ignore_cleanup_errors=True) as directory:
-        previous = os.environ.get("SEVEN_DATA_DIR")
-        os.environ["SEVEN_DATA_DIR"] = directory
-        yield directory
-        if previous is None:
-            os.environ.pop("SEVEN_DATA_DIR", None)
-        else:
-            os.environ["SEVEN_DATA_DIR"] = previous
+    yield _test_directory.name
+    if _previous_data_dir is None:
+        os.environ.pop("SEVEN_DATA_DIR", None)
+    else:
+        os.environ["SEVEN_DATA_DIR"] = _previous_data_dir
+    _test_directory.cleanup()
 
 
 @pytest.fixture(scope="session", autouse=True)

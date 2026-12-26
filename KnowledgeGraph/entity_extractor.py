@@ -319,13 +319,14 @@ def _parse_response(
             "_parse_response: top-level is %s for session=%s.",
             type(parsed).__name__, session_id,
         )
-        return ExtractionResult(session_id=session_id, memory_ids=memory_ids, raw_response=raw)
+        # A wrong JSON shape is a failed extraction, never an empty success.
+        return None
 
     raw_entities  = parsed.get("entities")           or []
     raw_relations = parsed.get("candidate_relations") or []
 
-    if not isinstance(raw_entities,  list): raw_entities  = []
-    if not isinstance(raw_relations, list): raw_relations = []
+    if not isinstance(raw_entities, list) or not isinstance(raw_relations, list):
+        return None
 
     entities            = _parse_entities(raw_entities)
     valid_names         = {e.name for e in entities}
@@ -408,6 +409,9 @@ def extract_entities_from_bundle(
             role    = "main",
             timeout = ENTITY_EXTRACTION_TIMEOUT,
         )
+        # Truncated output may be valid-looking JSON with missing evidence.
+        if response.finish_reason == "length":
+            return None
         raw = response.content.strip()
 
         # Adding Retry logs

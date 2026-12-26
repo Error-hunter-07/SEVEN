@@ -36,12 +36,20 @@ _chroma_ready = threading.Event()
 def _make_chroma_client(collection_name: str) -> ChromaClient:
     # Keep device and download policy local to the embedding model. Mutating
     # CUDA or offline variables here would affect inference subprocesses too.
+    from huggingface_hub import snapshot_download
+    model = settings.default_embedding_model
+    allow_download = os.getenv("SEVEN_ALLOW_MODEL_DOWNLOAD", "0") == "1"
+    if not os.path.isdir(model):
+        # Resolve the cache explicitly before importing the embedding model.
+        # This keeps model downloads opt-in and avoids process-wide settings.
+        cache = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".cache", "st")
+        model = snapshot_download(repo_id=model, cache_dir=cache, local_files_only=not allow_download)
     return ChromaClient(
         collection_name=collection_name,
         persist_dir=settings.default_persist_dir,
-        embedding_model=settings.default_embedding_model,
+        embedding_model=model,
         distance_fn="cosine",
-        local_files_only=os.getenv("SEVEN_ALLOW_MODEL_DOWNLOAD", "0") != "1",
+        local_files_only=not allow_download,
     )
 
 
