@@ -61,7 +61,6 @@ _REQUIRED = [
     "LLM_MODEL",
     "LLM_MODEL_PATH",
     "LLM_CLI_PATH",
-    "MMPROJ_PATH",
 ]
 
 # Optional vars with sensible defaults
