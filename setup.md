@@ -68,7 +68,7 @@ Required fields:
 LLM_MODEL=your-model-name
 LLM_MODEL_PATH=C:/path/to/model.gguf
 LLM_CLI_PATH=C:/path/to/llama-server.exe
-MMPROJ_PATH=                         # set but unused unless multimodal
+MMPROJ_PATH=
 
 # ChromaDB persistence
 DEFAULT_PERSIST_DIR=./data/chroma
@@ -137,3 +137,12 @@ All subsequent startups skip the embedding download and load from cache.
 - If you see `ModuleNotFoundError` after pulling new code, re-run `pip install -r requirements.txt` inside the activated venv
 - If you ever need a clean slate: delete `.venv` and repeat steps 1–2
 - Do **not** use `pip install` outside the venv — it installs into your system Python and will conflict with other projects
+
+
+## Embeddings and logging
+
+The embedding model is loaded from the local cache by default. Set
+`SEVEN_ALLOW_MODEL_DOWNLOAD=1` to permit an initial download. Set
+`SEVEN_LOG_MODE=production` to suppress free-form diagnostic messages and
+exception details. Development mode retains detailed logs and should be
+used with care when conversations contain personal information.

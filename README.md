@@ -48,7 +48,7 @@ Six distinct memory layers, each with a specific purpose and storage backend:
 
 The Knowledge Graph is populated by a sleep pipeline (`/sleep` command) that extracts entities and relationships from session histories using background LLM calls.
 
-Full documentation: [MemoryArchitecture.md](MemoryArchitecture.md)
+Full documentation: [MemoryArchitecture.md](Docs/MemoryArchitecture.md)
 
 ---
 

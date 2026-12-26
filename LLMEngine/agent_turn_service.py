@@ -35,8 +35,9 @@ def run_recorded_turn(session_id, query, progress_callback, run_turn, execute):
     failures = [row for row in executions.get_tool_executions(turn_id) if row["status"] != "succeeded"]
     if failures:
         answer = "Unconfirmed actions: " + ", ".join(row["name"] for row in failures) + "\n" + answer
-    turns.update_turn_status(turn_id, "partial" if any(row["status"] == "unknown" for row in failures)
-                        else "completed")
+    # Preserve the loop outcome in the durable journal when available.
+    status = "partial" if failures else "completed"
+    turns.update_turn_status(turn_id, status)
     return answer
 
 
