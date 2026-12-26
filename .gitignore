@@ -22,3 +22,6 @@ llama_server_main.log*
 
 # Local Codex project records
 .codex/
+
+# Track the sanitized setup template.
+!.env.example
