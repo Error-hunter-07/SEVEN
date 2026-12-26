@@ -50,7 +50,7 @@ reflection on one turn is harmless; a missing semantic fact might matter.
 import MemoryManagement.memory_retriever as memory_retriever
 import LLMEngine.episodic_trigger as episodic_trigger
 import Database.memory.working_memory_db_client as working_memory_db_client
-from GlobalHelpers.logger import get_logger
+from GlobalHelpers.logger import get_logger, get_session_id
 
 log = get_logger(__name__)
 
@@ -149,7 +149,7 @@ def _build_directive_block() -> str:
     """
     try:
         rows = working_memory_db_client.get_active_reflections_all_sessions(
-            limit=MAX_REFLECTION_DIRECTIVES
+            limit=MAX_REFLECTION_DIRECTIVES, session_id=get_session_id()
         )
     except Exception:
         log.exception("_build_directive_block: failed to fetch reflections (non-fatal).")
