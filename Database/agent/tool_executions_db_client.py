@@ -29,8 +29,8 @@ def claim_tool_execution(turn_id, name, arguments):
     return key, None
 
 
-def save_execution_result(conn, key, status, result):
-    conn.execute("UPDATE tool_executions SET status=?, result=? WHERE id=?", (status, result, key))
+def save_execution_result(key, status, result):
+    local_db.get_connection().execute("UPDATE tool_executions SET status=?, result=? WHERE id=?", (status, result, key))
 
 
 def clear_arguments(turn_id):

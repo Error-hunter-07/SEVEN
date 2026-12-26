@@ -7,7 +7,7 @@ from .tool_result import ToolResult
 
 
 def _record(key, result):
-    executions.save_execution_result(local_db.get_connection(), key, result.status, result.encode())
+    executions.save_execution_result(key, result.status, result.encode())
 
 
 def execute(turn_id, call, invoke, policy):
