@@ -310,10 +310,9 @@ def _parse_response(
             )
             parsed = repaired
         else:
-            log.warning(
-                "_parse_response: JSON repair failed for session=%s.",
-                session_id,
-            )
+            # Invalid output must remain retryable; acknowledging an empty
+            # extraction would permanently skip this session.
+            raise ValueError("Invalid graph extraction JSON") from e
 
     if not isinstance(parsed, dict):
         log.warning(
@@ -439,7 +438,7 @@ def extract_entities_from_bundle(
             "extract_entities_from_bundle: empty LLM response for session=%s.",
             session_id,
         )
-        return ExtractionResult(session_id=session_id, memory_ids=memory_ids, raw_response="")
+        return None
 
     return _parse_response(raw, session_id, memory_ids)
 
