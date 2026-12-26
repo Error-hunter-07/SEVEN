@@ -11,7 +11,7 @@ the main chat model for the same GPU-resident llama-server slot.
 CHANGED (background mini-LLM): previously there was only ever one
 llama-server process (role="main"), and every LLM call in the app —
 including background memory-extraction and summarization work — shared
-it via the single lock in LLMEngine/llm_request_lock.py. That lock made
+it via the single lock in LLMEngine/request_scheduler.py. That lock made
 the contention SAFE (no two requests ever hit the --parallel 1 server at
 once) but did not remove it: a background extraction call still had to
 wait its turn behind the main chat completion, and vice-versa. Running a

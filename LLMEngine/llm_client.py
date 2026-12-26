@@ -12,7 +12,7 @@ Now split into:
     ToolCalling/tool_schema.py           tool parameter dict -> JSON Schema
     LLMEngine/workers/extraction_worker.py     background memory-extraction queue
     LLMEngine/workers/chunk_summary_worker.py  background rolling episodic chunk summarizer
-    LLMEngine/llm_request_lock.py      shared lock around every LLM HTTP call
+    LLMEngine/request_scheduler.py      shared lock around every LLM HTTP call
     LLMEngine/cli.py                   the __main__ REPL loop
 llm_client.py itself is now importable as a pure library (e.g. by tests,
 or by a future non-CLI frontend) without triggering an input() loop.
@@ -51,7 +51,7 @@ import ToolCalling.tool_schema as tool_schema
 import LLMEngine.workers.extraction_worker as extraction_worker
 import LLMEngine.workers.chunk_summary_worker as chunk_summary_worker
 import LLMEngine.workers.reflection_worker as reflection_worker
-import LLMEngine.llm_request_lock as llm_request_lock
+from LLMEngine.llama_cpp_client import client as completion_client
 import MemoryManagement.working_memory.working_memory_lifecycle as working_memory_lifecycle
 import MemoryManagement.episodic_memory.episodic_memory_lifecycle as episodic_memory_lifecycle
 import Database.sessions.active_sessions_db_client as active_sessions_db_client
@@ -128,7 +128,7 @@ def request_completion(
     chance of a truncated/invalid generation, especially for code-heavy
     replies.
 
-    CHANGED: now goes through LLMEngine.llm_request_lock.post_completion
+    CHANGED: now goes through LLMEngine.completion_client.complete
     instead of calling requests.post directly — the local server runs
     --parallel 1 and can only process one request at a time, so this
     shared lock keeps the main chat turn from racing the background
@@ -162,14 +162,9 @@ def request_completion(
         request_messages, payload.get("tools"), memory_context, current_index,
         response_tokens=MAX_RESPONSE_TOKENS,
     )
-    response = llm_request_lock.post_completion(payload, timeout=180)
-    response.raise_for_status()
-    data    = response.json()
-    choice  = data.get("choices", [{}])[0]
-    message = choice.get("message", {})
-    finish_reason = choice.get("finish_reason", "")
-
-    native_calls = message.get("tool_calls") or []
+    response = completion_client.complete(payload, timeout=180)
+    finish_reason = response.finish_reason
+    native_calls = response.tool_calls
     for tool_call in native_calls:
         if isinstance(tool_call, dict) and not tool_call.get("id"):
             tool_call["id"] = f"call_{uuid.uuid4().hex}"
@@ -187,7 +182,7 @@ def request_completion(
         native_calls = []
 
     return {
-        "text":          message.get("content") or "",
+        "text":          response.content,
         "native_calls":  native_calls,
         "finish_reason": finish_reason,
     }

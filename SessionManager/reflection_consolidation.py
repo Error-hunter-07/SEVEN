@@ -3,7 +3,7 @@
 import json
 
 import Database.memory.working_memory_db_client as working_memory_db_client
-import LLMEngine.llm_request_lock as llm_request_lock
+from LLMEngine.llama_cpp_client import client as completion_client
 from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory
 from GlobalHelpers.config import settings
 from GlobalHelpers.logger import get_logger
@@ -122,7 +122,7 @@ def consolidate_reflections(session_id: str) -> None:
     # ----------------------------------------------------------------
     user_content = _build_consolidation_user_content(rows)
     try:
-        response = llm_request_lock.post_completion(
+        response = completion_client.complete(
             {
                 "model":    settings.background_llm_model,
                 "messages": [
@@ -136,14 +136,7 @@ def consolidate_reflections(session_id: str) -> None:
             role    = "background",
             timeout = _CONSOLIDATION_TIMEOUT,
         )
-        response.raise_for_status()
-        raw = (
-            response.json()
-            .get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            .strip()
-        )
+        raw = response.content.strip()
     except Exception:
         log.exception(
             "consolidate_reflections: LLM call failed for session %s (non-fatal).",

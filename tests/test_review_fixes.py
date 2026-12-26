@@ -142,9 +142,9 @@ def test_graph_proposal_timeout_returns_none(monkeypatch):
     entity = SimpleNamespace(type="Concept", heading="test")
     resolved = [ResolutionResult(entity, "node-1", True, "created", 1.0, "Node")]
     monkeypatch.setattr(
-        proposer.llm_request_lock,
-        "post_completion",
-        lambda *args, **kwargs: (_ for _ in ()).throw(requests.exceptions.Timeout()),
+        proposer.completion_client,
+        "complete",
+        lambda *args, **kwargs: (_ for _ in ()).throw(proposer.CompletionTimeout()),
     )
 
     assert proposer.propose_operations(resolved, Subgraph(text=""), []) is None

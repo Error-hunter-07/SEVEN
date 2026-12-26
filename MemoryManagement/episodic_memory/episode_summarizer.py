@@ -3,7 +3,7 @@ MemoryManagement/episodic_memory/episode_summarizer.py
 
 Generates episodic memory content via dedicated LLM calls — separate,
 focused requests to the local llama-server, not part of the main
-conversation. All calls route through LLMEngine.llm_request_lock, since
+conversation. All calls route through LLMEngine.request_scheduler, since
 the local server runs --parallel 1 and can't process concurrent
 requests; going through the shared lock keeps this summarizer's calls
 from racing the main chat turn or the semantic-memory extractor.
@@ -57,7 +57,7 @@ import json
 
 from GlobalHelpers.logger import get_logger
 from GlobalHelpers.config import settings
-import LLMEngine.llm_request_lock as llm_request_lock
+from LLMEngine.llama_cpp_client import client as completion_client
 
 log = get_logger(__name__)
 
@@ -167,7 +167,7 @@ def _strip_hidden_reasoning(text: str | None) -> str | None:
 
 def _call_llm_json(system_prompt: str, user_content: str, max_tokens: int = 1600) -> dict | None:
     try:
-        response = llm_request_lock.post_completion(
+        response = completion_client.complete(
             {
                 "model": settings.background_llm_model,
                 "messages": [
@@ -181,11 +181,9 @@ def _call_llm_json(system_prompt: str, user_content: str, max_tokens: int = 1600
             role="background",
             timeout=_REQUEST_TIMEOUT,
         )
-        response.raise_for_status()
-        choice = response.json()["choices"][0]
-        if choice.get("finish_reason") == "length":
+        if response.finish_reason == "length":
             return None
-        raw_text = choice.get("message", {}).get("content") or "{}"
+        raw_text = response.content or "{}"
         raw_text = _strip_hidden_reasoning(raw_text) or "{}"
         return _parse_json_object(raw_text)
     except Exception as e:
@@ -196,7 +194,7 @@ def _call_llm_json(system_prompt: str, user_content: str, max_tokens: int = 1600
 def _call_llm_text(system_prompt: str, user_content: str, max_tokens: int = 1600) -> str | None:
     """Plain-text variant for summarize_chunk() — a short note, not JSON."""
     try:
-        response = llm_request_lock.post_completion(
+        response = completion_client.complete(
             {
                 "model": settings.background_llm_model,
                 "messages": [
@@ -210,8 +208,7 @@ def _call_llm_text(system_prompt: str, user_content: str, max_tokens: int = 1600
             role="background",
             timeout=_REQUEST_TIMEOUT,
         )
-        response.raise_for_status()
-        text = response.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+        text = response.content.strip()
         text = _strip_hidden_reasoning(text)
         return text or None
     except Exception as e:
