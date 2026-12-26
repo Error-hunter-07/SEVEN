@@ -726,6 +726,13 @@ def _ensure_job_results_schema(conn):
     )""")
 
 
+def _ensure_semantic_write_operations_schema(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS semantic_write_operations (
+        operation_id TEXT PRIMARY KEY, memory_id TEXT NOT NULL, plan TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+
+
 def _ensure_schema() -> None:
     """
     Initialize every required table before allowing database clients to run.
@@ -762,6 +769,7 @@ def _ensure_schema() -> None:
                 ("chunk_receipts", _ensure_chunk_receipts_schema),
                 ("memory_reviews", _ensure_memory_reviews_schema),
                 ("job_results", _ensure_job_results_schema),
+                ("semantic_write_operations", _ensure_semantic_write_operations_schema),
             ):
                 try:
                     fn(conn)

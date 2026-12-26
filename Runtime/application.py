@@ -25,6 +25,7 @@ def application():
     try:
         if chroma_db.wait_for_chroma(timeout=120):
             semantic_memory.attach_backend(chroma_db.semantic_memory_db)
+            semantic_memory.recover()
             semantic_memory_lifecycle.start(chroma_db.semantic_memory_db)
         else:
             log.warning("Vector storage unavailable. Memory jobs may need a retry.")

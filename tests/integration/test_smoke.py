@@ -63,7 +63,9 @@ def test_semantic_memory_dedup_and_polarity_with_fake_backend(monkeypatch):
     backend = Mock()
     backend.count.return_value = 0
     backend.search.return_value = []
-    backend.add.return_value = True
+    rows = {}
+    backend.get.side_effect = rows.get
+    backend.add.side_effect = lambda **row: rows.setdefault(row['id'], row)
     memory = module.SemanticMemory.__new__(module.SemanticMemory)
     memory._db = backend
     monkeypatch.setattr(module.session_memory_tracker, "record", lambda _: None)
