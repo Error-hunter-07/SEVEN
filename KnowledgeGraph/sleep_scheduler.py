@@ -16,7 +16,7 @@ PIPELINE PER SESSION BUNDLE:
   6. validator.validate_operations(proposed)               → list[ValidationResult]
   7. _execute_valid_ops(results)                           → writes to DB
   8. _link_memories_to_nodes(resolved, bundle)             → kg_memory_nodes
-  9. kg_sleep_queue_client.mark_processed(session_id)      → stamps queue row
+  9. kg_sleep_queue_db_client.mark_processed(session_id)      → stamps queue row
 
   Steps 3–9 are planned against a snapshot and applied in one live SQLite
   transaction. The model request runs before the write lock is acquired.
@@ -47,7 +47,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from Database.knowledge_graph.kg_sleep_queue_client import mark_processed, count_pending
+from Database.knowledge_graph.kg_sleep_queue_db_client import mark_processed, count_pending
 import Database.knowledge_graph.kg_db_client as kg
 from KnowledgeGraph.constants import MAX_BATCHES_PER_SLEEP, RELATION_DEFAULT_WEIGHTS, MAX_RETRIES
 from KnowledgeGraph.memory_selector import get_next_batch, get_queue_status, SessionBundle
@@ -183,7 +183,7 @@ def _link_memories_to_nodes(resolved, bundle, report):
 
 def _process_bundle(bundle, report):
     from Database import local_db
-    from Database.knowledge_graph.kg_sleep_queue_client import get_session_entry
+    from Database.knowledge_graph.kg_sleep_queue_db_client import get_session_entry
 
     extraction = extract_entities_from_bundle(bundle)
     if extraction is None:

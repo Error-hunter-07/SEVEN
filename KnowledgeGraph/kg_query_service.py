@@ -25,8 +25,10 @@ import math
 from dataclasses import dataclass
 from typing import Tuple
 
-import Database.knowledge_graph.kg_node_client as kg_node_client
-import Database.knowledge_graph.kg_alias_client as kg_alias_client
+import Database.knowledge_graph.kg_nodes_db_client as kg_nodes_db_client
+from KnowledgeGraph.keyword_extractor import extract_keywords
+from Database.knowledge_graph import kg_node_keywords_db_client
+import Database.knowledge_graph.kg_node_aliases_db_client as kg_node_aliases_db_client
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -44,8 +46,8 @@ _NO_MATCH_TEXT = (
 # ---------------------------------------------------------------------------
 
 def _extract_names(query: str) -> list[str]:
-    # _extract_keywords(name, heading) joins both args and tokenizes.
-    return kg_node_client._extract_keywords(query, "")
+    # extract_keywords(name, heading) joins both args and tokenizes.
+    return extract_keywords(query, "")
 
 
 # ---------------------------------------------------------------------------
@@ -64,7 +66,7 @@ def _search_exact_name(query: str) -> Tuple[set, list]:
     for kw in keywords:
         if len(kw) < 3:
             continue
-        for node in kg_node_client.search_nodes_by_name_prefix(kw, limit=5):
+        for node in kg_nodes_db_client.search_nodes_by_name_prefix(kw, limit=5):
             if node["name"].lower() == kw.lower():
                 tier1.add(node["id"])
             elif node["id"] not in seen:
@@ -79,7 +81,7 @@ def _search_alias(query: str) -> list:
     words = _extract_names(query)
     tier1 = []
     for w in words:
-        node = kg_alias_client.get_node_by_alias(w)
+        node = kg_node_aliases_db_client.get_node_by_alias(w)
         if node is None:
             continue
         tier1.append(node["id"])
@@ -92,7 +94,7 @@ def _search_keyword(query: str) -> list:
     words = _extract_names(query)
     tier2 = []
     for w in words:
-        nodes = kg_alias_client.get_nodes_by_keyword(w)
+        nodes = kg_node_keywords_db_client.get_nodes_by_keyword(w)
         tier2.extend(node["id"] for node in nodes)
     return tier2
 
@@ -102,14 +104,14 @@ def _search_semantic(query: str, k: int = 5) -> list[str]:
     then the memory->node link table surfaces the node."""
     from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
     import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
-    import Database.knowledge_graph.kg_link_client as kg_link_client
+    import Database.knowledge_graph.kg_memory_nodes_db_client as kg_memory_nodes_db_client
 
     node_ids = []
     for hit in semantic_memory.retrieve(query, k=k, update_access=True):
-        node_ids += [n["id"] for n in kg_link_client.get_nodes_for_memory(hit["id"])]
+        node_ids += [n["id"] for n in kg_memory_nodes_db_client.get_nodes_for_memory(hit["id"])]
 
     for hit in episodic_memory_store.search_episodes(query, k=k):
-        node_ids += [n["id"] for n in kg_link_client.get_nodes_for_memory(hit["id"])]
+        node_ids += [n["id"] for n in kg_memory_nodes_db_client.get_nodes_for_memory(hit["id"])]
         episodic_memory_store.mark_recalled(hit["id"])
 
     return list(dict.fromkeys(node_ids))  # dedupe, order-preserving
@@ -180,7 +182,7 @@ def _fetch_nodes_by_id(ids: set[str]) -> dict[str, dict]:
     """Single pass fetching each unique candidate node exactly once."""
     out = {}
     for node_id in ids:
-        node = kg_node_client.get_node_by_id(node_id)
+        node = kg_nodes_db_client.get_node_by_id(node_id)
         if node is not None:
             out[node_id] = node
     return out
@@ -240,7 +242,7 @@ def select_seed_nodes(
     seed_ids = seed_ids[:top_n]
 
     for node_id in seed_ids:
-        kg_node_client.increment_traversal_count(node_id)
+        kg_nodes_db_client.increment_traversal_count(node_id)
 
     results = []
     for node_id in seed_ids:

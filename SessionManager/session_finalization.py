@@ -4,7 +4,7 @@ import uuid
 
 from Database import local_db
 from Database.sessions import active_sessions_db_client as sessions
-from Database.knowledge_graph import kg_sleep_queue_client as graph
+from Database.knowledge_graph import kg_sleep_queue_db_client as graph
 from MemoryManagement.episodic_memory import episodic_memory_store as episodes
 
 

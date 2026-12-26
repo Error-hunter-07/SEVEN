@@ -1,12 +1,4 @@
-"""
-Database/knowledge_graph/kg_node_client.py
-
-CRUD for kg_nodes — the canonical concept store of the Knowledge Graph.
-Includes the keyword index helpers (_extract_keywords, _index_node_keywords)
-because keywords are derived entirely from node name + heading and must
-be kept in sync with every node write.
-"""
-
+"""Persistence and index maintenance for graph nodes."""
 from __future__ import annotations
 
 import json
@@ -14,7 +6,7 @@ import re
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.knowledge_graph.kg_constants import NODE_TYPES, _STOPWORDS, _now, _new_id, RELATION_TYPES
+from Database.knowledge_graph.kg_constants import NODE_TYPES, _now, _new_id, RELATION_TYPES
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -51,48 +43,6 @@ def _row_to_node(row) -> dict:
         "updated_at":      row["updated_at"],
     }
 
-
-def _extract_keywords(name: str, heading: str) -> list[str]:
-    """
-    Extract meaningful individual words from a node's name and heading
-    for the inverted keyword index.
-
-    Lowercases everything, strips punctuation, removes stopwords and
-    single-character tokens. Returns a deduplicated list.
-
-    This is used by both insert_node (subtask 2, called from subtask 3's
-    _index_node_keywords) and update_node (same path) to keep the keyword
-    index consistent with the current name + heading.
-    """
-    import re
-    raw = f"{name} {heading}".lower()
-    tokens = re.findall(r"[a-z0-9]+", raw)
-    return list({
-        t for t in tokens
-        if len(t) > 1 and t not in _STOPWORDS
-    })
-
-# def _extract_keywords_from_query(query: str) -> list[str]:
-#     """
-#     Extract meaningful individual words from a query
-
-#     Lowercases everything, strips punctuation, removes stopwords and
-#     single-character tokens. Returns a deduplicated list.
-
-#     This is used by _search_exact_name in kg_query_service.py
-#     """
-#     import re
-#     raw = f"{query}".lower()
-#     tokens = re.findall(r"[a-z0-9]+", raw)
-#     return list({
-#         t for t in tokens
-#         if len(t) > 1 and t not in _STOPWORDS
-#     })
-
-
-# ---------------------------------------------------------------------------
-# Node CRUD
-# ---------------------------------------------------------------------------
 
 def insert_node(
     name:       str,
@@ -165,11 +115,11 @@ def insert_node(
         log.info("insert_node: created [%s] name=%r type=%s.", new_id[:8], name, type)
         # Build the keyword index for this node immediately after insert.
         # Done after commit so the node row exists when keyword FK fires.
-        # Imported lazily here to avoid a circular import with kg_alias_client.
-        from Database.knowledge_graph.kg_alias_client import _index_node_keywords  # noqa: PLC0415
+        # Imported lazily here to avoid a circular import with kg_node_aliases_db_client.
+        from Database.knowledge_graph.kg_node_keywords_db_client import index_node_keywords  # noqa: PLC0415
         ## noqa: PLC0415 is also a linting suppression, but this one is specifically associated with Pylint.
         #it supresses the warning about importing inside a function, which is usually discouraged but necessary here to avoid circular dependencies.
-        _index_node_keywords(new_id, name, heading or "")
+        index_node_keywords(new_id, name, heading or "")
         return new_id
 
     except Exception as e:
@@ -435,8 +385,8 @@ def update_node(
         if name is not None or heading is not None:
             node = get_node_by_id(node_id)
             if node:
-                from Database.knowledge_graph.kg_alias_client import _index_node_keywords  # noqa: PLC0415
-                _index_node_keywords(node_id, node["name"], node["heading"])
+                from Database.knowledge_graph.kg_node_keywords_db_client import index_node_keywords  # noqa: PLC0415
+                index_node_keywords(node_id, node["name"], node["heading"])
         return True
 
     except Exception as e:

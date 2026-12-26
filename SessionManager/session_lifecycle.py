@@ -15,7 +15,7 @@ from MemoryManagement.shortterm_memory.scratchpad import scratchpad
 from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
 import SessionManager.session_memory_tracker as session_memory_tracker
 import Database.sessions.active_sessions_db_client as active_sessions_db_client
-import Database.knowledge_graph.kg_sleep_queue_client as kg_sleep_queue_client
+import Database.knowledge_graph.kg_sleep_queue_db_client as kg_sleep_queue_db_client
 import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
 import MemoryManagement.episodic_memory.summarizer as episodic_summarizer
 import LLMEngine.workers.reflection_worker as reflection_worker

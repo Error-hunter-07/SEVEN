@@ -13,7 +13,7 @@ def test_failed_merge_keeps_every_source(monkeypatch, response):
 
 
 def test_archive_hides_sources_and_retains_them(monkeypatch):
-    from Database import episode_archive as archive
+    from MemoryManagement.episodic_memory import episode_archiver as archive
     from MemoryManagement.episodic_memory import episodic_memory_store as store
     db = Mock()
     db.search.return_value = [{"id": key, "text": key, "metadata": {}} for key in ("old", "new")]
@@ -27,7 +27,7 @@ def test_archive_hides_sources_and_retains_them(monkeypatch):
 def test_verified_merge_keeps_queued_graph_evidence(monkeypatch):
     from KnowledgeGraph import memory_selector
     from MemoryManagement.episodic_memory import memory_lifecycle as life
-    from Database import episode_archive
+    from MemoryManagement.episodic_memory import episode_archiver
 
     store = life.episodic_memory_store
     db = Mock()
@@ -40,7 +40,7 @@ def test_verified_merge_keeps_queued_graph_evidence(monkeypatch):
         "title": "Combined", "summary": "Both sessions", "covered_sources": [1, 2]})
     batch = [store.get_episode_by_id(key) for key in records]
     assert life._merge_batch(batch, 1)
-    assert {"src1", "src2"} <= episode_archive.archived_ids()
+    assert {"src1", "src2"} <= episode_archiver.records.archived_ids()
     assert [ep["summary"] for ep in store.get_recent_episodes()] == ["Both sessions"]
     assert memory_selector._fetch_episode_text("src2") == "src2"
     db.delete_many.assert_not_called()

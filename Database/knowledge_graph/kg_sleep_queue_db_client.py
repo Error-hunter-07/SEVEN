@@ -1,5 +1,5 @@
 """
-Database/knowledge_graph/kg_sleep_queue_client.py
+Database/knowledge_graph/kg_sleep_queue_db_client.py
 
 CRUD for the kg_sleep_queue table — the durable hand-off point between
 a session ending and the Knowledge Graph sleep pipeline processing it.

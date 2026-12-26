@@ -40,7 +40,7 @@ RELATION_TYPES = frozenset({
     "contradicts",
 })
 
-_STOPWORDS = frozenset({
+STOPWORDS = frozenset({
     "a", "an", "the", "and", "or", "but", "in", "on", "at", "to",
     "for", "of", "with", "by", "from", "is", "was", "are", "were",
     "be", "been", "being", "have", "has", "had", "do", "does", "did",

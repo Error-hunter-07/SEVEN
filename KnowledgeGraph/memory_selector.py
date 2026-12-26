@@ -24,7 +24,7 @@ UNIT OF WORK: SESSION (not individual memory)
      mark_processed(session_id) stamps one row. No per-memory tracking needed.
 
 WHAT THIS MODULE DOES:
-  1. Call kg_sleep_queue_client.get_pending_sessions(BATCH_SIZE) — returns
+  1. Call kg_sleep_queue_db_client.get_pending_sessions(BATCH_SIZE) — returns
      queue rows with session_id, episodic_memory_id, semantic_memory_ids,
      conversation_text, all oldest-first.
 
@@ -50,7 +50,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from Database.knowledge_graph.kg_sleep_queue_client import get_pending_sessions, count_pending, count_total
+from Database.knowledge_graph.kg_sleep_queue_db_client import get_pending_sessions, count_pending, count_total
 from KnowledgeGraph.constants import BATCH_SIZE
 from GlobalHelpers.logger import get_logger
 
@@ -216,7 +216,7 @@ def get_next_batch(batch_size: int = BATCH_SIZE) -> list[SessionBundle]:
 
     Returns [] when:
       - No sessions are pending (all processed or queue is empty).
-      - kg_sleep_queue_client returns an empty list.
+      - kg_sleep_queue_db_client returns an empty list.
       - All fetched rows failed hydration (malformed session_ids).
 
     Non-fatal throughout — ChromaDB fetch failures produce bundles with
@@ -262,7 +262,7 @@ def get_queue_status() -> tuple[int, int]:
       "N sessions pending, M processed."
 
     Returns (-1, -1) on error (count_pending returns -1 on error,
-    total requires a separate query — see kg_sleep_queue_client for
+    total requires a separate query — see kg_sleep_queue_db_client for
     the full count_pending() implementation).
     """
     return (count_total(), count_pending())

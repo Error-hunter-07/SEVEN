@@ -104,7 +104,7 @@ def _decay_pass() -> None:
 def _merge_batch(batch: list[dict], new_decay_count: int) -> bool:
     try:
         import uuid
-        from Database import episode_archive
+        from MemoryManagement.episodic_memory import episode_archiver
 
         summary_result = summarizer.summarize_merge(batch)
         if not summary_result:
@@ -156,7 +156,7 @@ def _merge_batch(batch: list[dict], new_decay_count: int) -> bool:
                 or sorted(replacement["merged_from"] or []) != sorted(merged_ids)
                 or set(replacement["related_semantic_memory_ids"]) != set(related_ids)):
             return False
-        episode_archive.archive(merged_ids, new_id)
+        episode_archiver.archive(merged_ids, new_id)
         return True
     except Exception:
         log.exception("Episodic decay: _merge_batch failed (non-fatal, source rows left intact).")

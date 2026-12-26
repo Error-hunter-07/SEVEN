@@ -1,5 +1,5 @@
 """
-Database/knowledge_graph/kg_edge_client.py
+Database/knowledge_graph/kg_edges_db_client.py
 
 CRUD for kg_edges — directed relationships between Knowledge Graph nodes.
 Edges use a controlled relation vocabulary (RELATION_TYPES) and support

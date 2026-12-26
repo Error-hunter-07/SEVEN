@@ -50,7 +50,7 @@ cross-references — don't require a migration later):
 import json
 import time
 import uuid
-from Database import episode_archive
+from Database.memory import episode_archive_db_client
 from datetime import datetime, timezone
 
 from GlobalHelpers.logger import get_logger
@@ -188,7 +188,7 @@ def search_episodes(query: str, k: int = 5) -> list[dict]:
     db = _get_db()
     if db is None:
         return []
-    hidden = episode_archive.archived_ids()
+    hidden = episode_archive_db_client.archived_ids()
     results = db.search(query=query, k=k + len(hidden))
     return [_row_from_result(r) for r in results if r["id"] not in hidden][:k]
 
@@ -206,7 +206,7 @@ def get_recent_episodes(limit: int = 5) -> list[dict]:
     if db is None:
         return []
     raw = db.get_by_metadata(where={}) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0, reverse=True)
     return rows[:limit]
@@ -227,7 +227,7 @@ def get_oldest_episodes(limit: int = 5) -> list[dict]:
     if db is None:
         return []
     raw = db.get_by_metadata(where={}) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0)  # ascending = oldest first
     return rows[:limit]
@@ -242,7 +242,7 @@ def get_episodes_by_session(session_id: str) -> list[dict]:
     if db is None or not session_id:
         return []
     raw = db.get_by_metadata(where={"session_id": session_id}) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0, reverse=True)
     return rows
@@ -304,7 +304,7 @@ def get_episodes_filtered(
     if cutoff_epoch is not None:
         where = {"start_time_epoch": {"$gte": cutoff_epoch}}
     raw = db.get_by_metadata(where=where) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0, reverse=(mode != "oldest"))
     return rows[:limit]
@@ -320,7 +320,7 @@ def get_episodes_by_decay_count(decay_count: int, older_than_epoch: float, limit
         return []
     where = {"$and": [{"decay_count": decay_count}, {"start_time_epoch": {"$lt": older_than_epoch}}]}
     raw = db.get_by_metadata(where=where) if hasattr(db, "get_by_metadata") else []
-    hidden = episode_archive.archived_ids()
+    hidden = episode_archive_db_client.archived_ids()
     rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0)
     if limit is not None:

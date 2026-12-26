@@ -13,7 +13,7 @@ def test_recovery_uses_saved_conversation_without_chunks(monkeypatch):
     close = Mock()
     monkeypatch.setattr(recovery.episodic_summarizer, "summarize_crashed", summarize)
     monkeypatch.setattr(recovery.episodic_memory_store, "insert_episode", insert)
-    monkeypatch.setattr(recovery.kg_sleep_queue_client, "enqueue_session", enqueue)
+    monkeypatch.setattr(recovery.kg_sleep_queue_db_client, "enqueue_session", enqueue)
     monkeypatch.setattr(recovery.active_sessions_db_client, "close_session", close)
 
     recovery.finalize_crashed_session({
