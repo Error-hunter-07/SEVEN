@@ -708,6 +708,13 @@ def _ensure_memory_reviews_schema(conn):
     )""")
 
 
+def _ensure_job_results_schema(conn):
+    # Retain generated outputs before applying them so retries reuse the same facts.
+    conn.execute("""CREATE TABLE IF NOT EXISTS job_results (
+        job_id TEXT PRIMARY KEY, result TEXT NOT NULL
+    )""")
+
+
 def _ensure_schema() -> None:
     """
     Initialize every required table before allowing database clients to run.
@@ -743,6 +750,7 @@ def _ensure_schema() -> None:
                 ("session_finalizations", _ensure_session_finalizations_schema),
                 ("chunk_receipts", _ensure_chunk_receipts_schema),
                 ("memory_reviews", _ensure_memory_reviews_schema),
+                ("job_results", _ensure_job_results_schema),
             ):
                 try:
                     fn(conn)

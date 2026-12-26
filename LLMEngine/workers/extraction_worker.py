@@ -9,7 +9,7 @@ def _process(payload, job_id):
     turns = payload["turns"] if "turns" in payload else [payload["turn"]]
     # Replay uses the persisted origin even if the worker has no session context.
     extract_and_store_batch([tuple(turn) for turn in turns], strict=True,
-                            session_id=payload.get("session_id"))
+                            session_id=payload.get("session_id"), job_id=job_id)
 
 
 def queue_turn(session_id: str, user_message: str, assistant_activity: str) -> None:
