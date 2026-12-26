@@ -172,7 +172,7 @@ def _resolve_one(entity, planned_node_id=None):
 
     # 1. Exact name match
     node = kg.get_node_by_name(entity.name)
-    if node:
+    if node and node["type"].casefold() == entity.type.casefold():
         _apply_side_effects(entity, node, False)
         return ResolutionResult(
             entity=entity, node_id=node["id"], is_new=False,
@@ -182,7 +182,7 @@ def _resolve_one(entity, planned_node_id=None):
 
     # 2. Self-alias match (entity name is already an alias of a node)
     node = kg.get_node_by_alias(entity.name)
-    if node:
+    if node and node["type"].casefold() == entity.type.casefold():
         _apply_side_effects(entity, node, False)
         return ResolutionResult(
             entity=entity, node_id=node["id"], is_new=False,

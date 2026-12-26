@@ -144,12 +144,9 @@ def _fetch_semantic_texts(semantic_memory_ids: list[str]) -> list[str]:
 
     try:
         rows = sem_mem.get_by_ids(semantic_memory_ids)
-        texts = []
-        for row in rows:
-            text = row.get("text", "").strip() if isinstance(row, dict) else ""
-            if text:
-                texts.append(text)
-        return texts
+        # Return IDs with their texts so missing rows cannot shift evidence.
+        return [(row["id"], row["text"].strip()) for row in rows
+                if isinstance(row, dict) and row.get("id") and row.get("text", "").strip()]
     except Exception as e:
         log.error("_fetch_semantic_texts error: %s", e, exc_info=True)
         return []
@@ -183,7 +180,9 @@ def _hydrate(queue_row: dict) -> Optional[SessionBundle]:
 
     # Fetch texts from ChromaDB — both are best-effort and non-fatal
     episode_text    = _fetch_episode_text(episodic_memory_id)
-    semantic_texts  = _fetch_semantic_texts(semantic_memory_ids)
+    evidence = _fetch_semantic_texts(semantic_memory_ids)
+    semantic_memory_ids = [mid for mid, _ in evidence]
+    semantic_texts = [text for _, text in evidence]
 
     log.debug(
         "_hydrate: session=%s ep_text=%d chars sem_texts=%d conv_text=%d chars.",

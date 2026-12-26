@@ -121,8 +121,13 @@ def _execute_valid_ops(validation_results, report):
         if not vr.is_valid:
             report.ops_rejected += 1
             if vr.duplicate_edge_id and op.op_type == "insert_edge":
-                _require_write(kg.update_edge_confidence(vr.duplicate_edge_id, op.confidence),
+                # Preserve existing support when the same edge is proposed again.
+                edge = kg.get_edge_by_id(vr.duplicate_edge_id)
+                confidence = max(float(edge["confidence"]), op.confidence) if edge else op.confidence
+                _require_write(kg.update_edge_confidence(vr.duplicate_edge_id, confidence),
                                "update duplicate edge")
+                for memory_id in op.evidence_memory_ids:
+                    kg.add_evidence_to_edge(vr.duplicate_edge_id, memory_id)
                 report.edges_updated += 1
                 report.ops_converted += 1
             else:
@@ -160,12 +165,21 @@ def _execute_valid_ops(validation_results, report):
 # ---------------------------------------------------------------------------
 
 def _link_memories_to_nodes(resolved, bundle, report):
-    memory_ids = ([bundle.episodic_memory_id] if bundle.episodic_memory_id else [])
-    memory_ids.extend(bundle.semantic_memory_ids)
     for res in resolved:
         if not res.node_id:
             continue
-        for mem_id in dict.fromkeys(memory_ids):
+        # Only link facts that mention this entity. Session membership alone
+        # does not establish evidence for every entity in the global graph.
+        names = [res.entity.name, *res.entity.aliases]
+        import re
+        patterns = [re.compile(r"(?<!\w)" + re.escape(n) + r"(?!\w)", re.I)
+                    for n in names if n]
+        pairs = list(zip(bundle.semantic_memory_ids, getattr(bundle, "semantic_texts", [])))
+        if bundle.episodic_memory_id:
+            pairs.append((bundle.episodic_memory_id, getattr(bundle, "episode_text", "")))
+        for mem_id, text in pairs:
+            if not any(pattern.search(text) for pattern in patterns):
+                continue
             # Existing links are safe on replay. A missing link after a
             # failed insert must abort the transaction.
             if kg.memory_link_exists(res.node_id, mem_id):
@@ -229,7 +243,18 @@ def _process_bundle(bundle, report):
 
         # Validate each operation against the transaction's current state.
         # Earlier operations may have created an edge or changed its status.
+        allowed_nodes = set(subgraph.nodes if subgraph else ()) | {r.node_id for r in preview if r.node_id}
+        allowed_edges = {e["id"] for e in subgraph.edges} if subgraph else set()
+        allowed_memories = set(bundle.semantic_memory_ids) | {bundle.episodic_memory_id}
         for operation in proposed:
+            # A valid database ID alone does not authorize a model proposal.
+            if (operation.source_id and operation.source_id not in allowed_nodes
+                or operation.target_id and operation.target_id not in allowed_nodes
+                or operation.node_id and operation.node_id not in allowed_nodes
+                or operation.edge_id and operation.edge_id not in allowed_edges
+                or any(mid not in allowed_memories for mid in operation.evidence_memory_ids)):
+                report.ops_rejected += 1
+                continue
             _execute_valid_ops(validate_operations([operation], strict=True), changes)
         _link_memories_to_nodes(resolved, bundle, changes)
         _require_write(mark_processed(bundle.session_id), "acknowledge sleep session")
@@ -281,14 +306,18 @@ def run_sleep_cycle(
     if print_progress:
         print(f"[Sleep] {pending} session(s) pending. Processing up to {max_batches}...")
 
+    # Failed sessions are skipped for this cycle while remaining durable.
+    attempted = set()
     for batch_num in range(max_batches):
-        bundles = get_next_batch(batch_size=batch_size)
+        bundles = [b for b in get_next_batch(batch_size=max_batches + len(attempted))
+                   if b.session_id not in attempted]
         if not bundles:
             log.info("run_sleep_cycle: no more pending sessions after %d batches.", batch_num)
             break
 
         bundle = bundles[0]   # batch_size=1
         session_id = bundle.session_id
+        attempted.add(session_id)
 
         # Fix to prevent retry loops due to LLM response timeout
 
@@ -338,11 +367,8 @@ def run_sleep_cycle(
             if print_progress:
                 print(f"[Sleep] Session {session_id[:12]} failed after all retries. Skipping to next batch.", flush=True)
             
-            # CRITICAL FIX: Since we aren't marking it processed, `get_next_batch` 
-            # will return this exact same session on the next iteration of the main loop.
-            # We break the main cycle here to prevent a loop lock during this run.
-            log.error("Aborting sleep cycle run to prevent infinite loop on stuck session %s.", session_id)
-            break 
+            # Leave the failed row pending and continue with other sessions.
+            continue
 
     report.elapsed_seconds = time.time() - t_start
 
