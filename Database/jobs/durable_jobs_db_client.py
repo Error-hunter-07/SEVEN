@@ -21,7 +21,7 @@ def enqueue_job(kind, payload, job_id=None):
 
 def append_extraction_turn(session_id, turn):
     """Serialize appends with claims. Only collecting rows may change inputs."""
-    with local_db.atomic_transaction() as conn:
+    with local_db.join_transaction() as conn:
         row = conn.execute("""
             SELECT id, payload FROM durable_jobs
             WHERE kind='extraction' AND state='collecting'

@@ -86,6 +86,17 @@ def after_commit(callback):
 
 
 @contextmanager
+def join_transaction():
+    """Reuse an existing write transaction for operations owned by a caller."""
+    existing = getattr(_local, "override", None)
+    if isinstance(existing, _TransactionConnection):
+        yield existing
+    else:
+        with atomic_transaction() as conn:
+            yield conn
+
+
+@contextmanager
 def atomic_transaction():
     """Group client writes and acknowledgement into one SQLite commit."""
     if getattr(_local, "override", None) is not None:

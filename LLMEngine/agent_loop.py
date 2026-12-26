@@ -138,14 +138,10 @@ def run_agent_loop(
             native_tool_calls=native_calls,
             allowed_tool_names=PLANNING_TOOL_NAMES if planning_phase else None,
         )
-        tag_results = [
-            value for key, value in tool_results.items()
-            if key.startswith("tag-")
-        ]
-        native_results = {
-            key: value for key, value in tool_results.items()
-            if not key.startswith("tag-")
-        }
+        # Transport IDs are opaque. Classify by the actual native IDs.
+        native_ids = {call.get("id", "") for call in native_calls}
+        tag_results = [value for key, value in tool_results.items() if key not in native_ids]
+        native_results = {key: value for key, value in tool_results.items() if key in native_ids}
 
         if native_calls:
             assistant_call = {

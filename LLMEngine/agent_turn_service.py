@@ -103,14 +103,19 @@ class AgentTurnService:
         tool_summary = " ".join(f"[Called {name}]" for name in loop_result.tool_names)
         full_assistant_activity = f"{parsed_response} {tool_summary}".strip()
 
-        if not active_sessions_db_client.record_completed_turn(self.session_id, (query, parsed_response)):
-            log.error("Could not persist completed turn")
-        if all(row["status"] == "succeeded" for row in executions.get_tool_executions(turn_id)):
-            # Background scheduling must not hide an already generated answer.
-            try:
-                extraction_worker.queue_turn(self.session_id, query, full_assistant_activity)
-            except Exception:
-                log.exception("Could not enqueue semantic extraction for %s", self.session_id)
+        from Database import local_db
+        try:
+            # The turn and extraction batch advance together. A scheduling
+            # failure cannot hide the response or leave a half-written turn.
+            with local_db.atomic_transaction():
+                if not active_sessions_db_client.record_completed_turn(self.session_id, (query, parsed_response)):
+                    raise RuntimeError("Could not persist completed turn")
+                if all(row["status"] == "succeeded" for row in executions.get_tool_executions(turn_id)):
+                    extraction_worker.queue_turn(self.session_id, query, full_assistant_activity)
+        except Exception:
+            log.exception("Could not commit turn and extraction for %s", self.session_id)
+            # Preserve the conversation when background scheduling fails.
+            active_sessions_db_client.record_completed_turn(self.session_id, (query, parsed_response))
 
         self.pending_chunk.append((query, full_assistant_activity))
         try:

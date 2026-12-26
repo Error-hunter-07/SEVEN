@@ -383,7 +383,11 @@ def extract_entities_from_bundle(
         memory_ids.append(bundle.episodic_memory_id)
     memory_ids.extend(bundle.semantic_memory_ids)
 
-    user_content = build_entity_extraction_user_from_bundle(bundle)
+    from GlobalHelpers.background_budget import bound_evidence
+    # Graph extraction uses the main server, whose configured context is larger.
+    from Runtime.main_process import CTX_SIZE
+    user_content = bound_evidence(build_entity_extraction_user_from_bundle(bundle),
+                                  context_tokens=CTX_SIZE, output_tokens=ENTITY_EXTRACTION_MAX_TOKENS)
 
     log.info(
         "extract_entities_from_bundle: session=%s "
