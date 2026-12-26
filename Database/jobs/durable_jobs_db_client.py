@@ -9,8 +9,7 @@ from Database.jobs import chunk_receipts_db_client
 
 def enqueue_job(kind, payload, job_id=None):
     job_id = job_id or uuid.uuid4().hex
-    conn = local_db.get_connection()
-    with conn:
+    with local_db.join_transaction() as conn:
         conn.execute(
             "INSERT INTO durable_jobs(id,kind,payload,available,created) VALUES(?,?,?,?,?) "
             "ON CONFLICT(id) DO NOTHING",

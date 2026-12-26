@@ -98,6 +98,10 @@ def run_agent_loop(
         native_calls = response.get("native_calls") or []
         tag_calls = parse_tool_calls(text) if text else []
 
+        if response.get("finish_reason") == "length":
+            native_calls = tag_calls = []
+            if "<tool_call" in text or "<|tool_call" in text:
+                text = ""
         if not native_calls and not tag_calls:
             final_text = strip_tool_call_tags(text or "").strip()
             if not final_text:
@@ -106,7 +110,7 @@ def run_agent_loop(
             history_messages.append(assistant_message)
             # A length stop or empty response cannot establish completion.
             status = "partial" if response.get("finish_reason") == "length" else "complete"
-            if not text.strip():
+            if not strip_tool_call_tags(text).strip():
                 status = "failed"
             notify(AgentProgress(tool_iterations, status, "Response " + status))
             return AgentLoopResult(
@@ -228,7 +232,7 @@ def run_agent_loop(
             ))
             return AgentLoopResult(
                 final_text, history_messages, tool_iterations, True,
-                executed_tool_names,
+                executed_tool_names, "partial",
             )
 
     # The loop always returns from the completion or limit branches above.

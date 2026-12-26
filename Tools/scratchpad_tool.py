@@ -76,70 +76,70 @@ def get_scratchpad_memory():
 
 
 def update_scratchpad_summary(summary_text):
-    scratchpad.scratchpad.add_conversation_summary(summary_text)
-    scratchpad.scratchpad.add_tool_output("update_scratchpad_summary", "Updated scratchpad summary")
+    scratchpad.active_pad.get().add_conversation_summary(summary_text)
+    scratchpad.active_pad.get().add_tool_output("update_scratchpad_summary", "Updated scratchpad summary")
     return True
 
 
 def update_scratchpad_seven_notes(notes):
-    scratchpad.scratchpad.set_seven_notes(notes)
-    scratchpad.scratchpad.add_tool_output("update_scratchpad_seven_notes", "Updated seven notes section")
+    scratchpad.active_pad.get().set_seven_notes(notes)
+    scratchpad.active_pad.get().add_tool_output("update_scratchpad_seven_notes", "Updated seven notes section")
 
 
 def update_scratchpad_current_goal(goal):
-    scratchpad.scratchpad.set_current_goal(goal)
-    scratchpad.scratchpad.add_tool_output("update_scratchpad_current_goal", f"Updated current goal to: {goal}")
+    scratchpad.active_pad.get().set_current_goal(goal)
+    scratchpad.active_pad.get().add_tool_output("update_scratchpad_current_goal", f"Updated current goal to: {goal}")
 
 
 def add_scratchpad_subtask(subtask):
-    scratchpad.scratchpad.add_subtask(subtask)
-    scratchpad.scratchpad.add_tool_output("add_scratchpad_subtask", f"Added subtask: {subtask}")
+    scratchpad.active_pad.get().add_subtask(subtask)
+    scratchpad.active_pad.get().add_tool_output("add_scratchpad_subtask", f"Added subtask: {subtask}")
 
 
 def mark_scratchpad_subtask_completed(subtask):
-    scratchpad.scratchpad.mark_subtask_completed(subtask)
-    scratchpad.scratchpad.add_tool_output("mark_scratchpad_subtask_completed", f"Marked completed: {subtask}")
+    scratchpad.active_pad.get().mark_subtask_completed(subtask)
+    scratchpad.active_pad.get().add_tool_output("mark_scratchpad_subtask_completed", f"Marked completed: {subtask}")
 
 
 def set_current_step(step):
-    scratchpad.scratchpad.set_current_step(step)
-    scratchpad.scratchpad.add_tool_output("set_current_step", f"Set current step to: {step}")
+    scratchpad.active_pad.get().set_current_step(step)
+    scratchpad.active_pad.get().add_tool_output("set_current_step", f"Set current step to: {step}")
 
 
 def set_next_action(action):
-    scratchpad.scratchpad.set_next_action(action)
-    scratchpad.scratchpad.add_tool_output("set_next_action", f"Set next action to: {action}")
+    scratchpad.active_pad.get().set_next_action(action)
+    scratchpad.active_pad.get().add_tool_output("set_next_action", f"Set next action to: {action}")
 
 
 def set_active_tool(tool_name):
-    scratchpad.scratchpad.set_active_tool(tool_name)
-    scratchpad.scratchpad.add_tool_output("set_active_tool", f"Set active tool to: {tool_name}")
+    scratchpad.active_pad.get().set_active_tool(tool_name)
+    scratchpad.active_pad.get().add_tool_output("set_active_tool", f"Set active tool to: {tool_name}")
 
 
 def add_scratchpad_retrieved_context(context):
-    scratchpad.scratchpad.add_retrieved_context(context)
-    scratchpad.scratchpad.add_tool_output("add_scratchpad_retrieved_context", "Added retrieved context")
+    scratchpad.active_pad.get().add_retrieved_context(context)
+    scratchpad.active_pad.get().add_tool_output("add_scratchpad_retrieved_context", "Added retrieved context")
 
 
 def add_scratchpad_tool_output(tool_name, output):
-    scratchpad.scratchpad.add_tool_output(tool_name, output)
+    scratchpad.active_pad.get().add_tool_output(tool_name, output)
 
 
 def get_scratchpad_memory_updates():
-    return scratchpad.scratchpad.get_memory_updates()
+    return scratchpad.active_pad.get().get_memory_updates()
 
 
 def increment_retry_count():
-    scratchpad.scratchpad.increment_retry_count()
+    scratchpad.active_pad.get().increment_retry_count()
 
 
 def set_last_error(error):
-    scratchpad.scratchpad.set_last_error(error)
-    scratchpad.scratchpad.add_tool_output("set_last_error", f"Error recorded: {error}")
+    scratchpad.active_pad.get().set_last_error(error)
+    scratchpad.active_pad.get().add_tool_output("set_last_error", f"Error recorded: {error}")
 
 
 def clear_scratchpad_data():
-    scratchpad.scratchpad.reset()
+    scratchpad.active_pad.get().reset()
     log.info("Scratchpad cleared")
 
 
@@ -172,15 +172,15 @@ def update_scratchpad_state(section, key, value):
     # subsequent prompt rendering. Collection fields are normalized above.
     if section == "planning" and key in {"current_goal", "current_step", "next_action"} and not isinstance(value, str):
         raise ValueError(f"{key} must be a string")
-    scratchpad.scratchpad.state[section][key] = value
-    scratchpad.scratchpad.add_tool_output(
+    scratchpad.active_pad.get().state[section][key] = value
+    scratchpad.active_pad.get().add_tool_output(
         "update_scratchpad_state", f"Updated {section}.{key} = {value}"
     )
     return True
 
 
 def get_scratchpad_state():
-    return scratchpad.scratchpad.state
+    return scratchpad.active_pad.get().state
 
 
 def get_scratchpad_retrieved_context(working_memory_only=False,
@@ -194,7 +194,7 @@ def get_scratchpad_retrieved_context(working_memory_only=False,
         retrieved_context += str(working_memory_tool.get_working_memory())
 
     if include_tool_outputs:
-        retrieved_context += str(scratchpad.scratchpad.get_tool_outputs())
+        retrieved_context += str(scratchpad.active_pad.get().get_tool_outputs())
 
     if include_all_working_memory:
         retrieved_context += str(working_memory_tool.get_all_working_memory_current_session())

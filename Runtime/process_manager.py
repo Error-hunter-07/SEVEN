@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 from typing import Optional, TextIO
-import SessionManager.session_generator as session_generator
+
 from Runtime.health_check import wait_until_ready
 from GlobalHelpers.logger import get_logger
 
@@ -105,21 +105,6 @@ class ProcessManager:
         self.log_file: Optional[TextIO] = None
 
         self.alive = False
-
-        # Session identity belongs only to the main model — background
-        # roles are LLM subprocesses with no session of their own.
-        # Generating an ID for every role caused a spurious second
-        # "Session id generated" log line and, more importantly, meant
-        # get_session_id() could return the wrong ID if called on the
-        # wrong instance. Python 3.14 changed threading/import ordering
-        # in ways that made this double-init surface more reliably.
-        if self.role == "main":
-            self.session_id = session_generator.generate_universal_session_id()
-            log.info("Session id generated: %s", self.session_id)
-        else:
-            self.session_id = None
-
-        # CHANGED: Mark as initialised so repeated __init__ calls are no-ops.
         self._initialised = True
 
     # PROCESS LIFECYCLE
@@ -295,21 +280,6 @@ class ProcessManager:
 
     def stop_from_cli(self) -> None:
         self.stop()
-
-    def get_session_id(self) -> str:
-        """Returns this process's session ID.
-
-        Only the main role has a session ID. Calling this on any other
-        role is a programming error — raises RuntimeError rather than
-        silently returning None, which would propagate a null session_id
-        into DB writes and produce hard-to-debug empty-string foreign keys.
-        """
-        if self.session_id is None:
-            raise RuntimeError(
-                f"get_session_id() called on role={self.role!r} — only the "
-                f"'main' role owns a session ID. This is a programming error."
-            )
-        return self.session_id
 
     @staticmethod
     def get_instance(role: str = "main") -> 'ProcessManager':

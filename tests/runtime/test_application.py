@@ -59,7 +59,7 @@ def test_agent_turn_keeps_plain_text_and_batches_five_turns(monkeypatch):
             assert service.ask("test") == "**ok**"
         assert agent.extraction_worker.queue_turn.call_count == 5
         agent.chunk_summary_worker.queue_chunk.assert_called_once()
-        assert agent.history_manager.messages[-1]["content"] == "**ok**"
+        assert service.context.messages[-1]["content"] == "**ok**"
         assert "\033[" in format_for_display("**ok**")
     finally:
         agent.active_sessions_db_client.close_session(session)

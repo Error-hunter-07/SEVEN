@@ -208,11 +208,15 @@ class Scratchpad:
         self._initialize()
 
 
+from contextvars import ContextVar
+
 scratchpad = Scratchpad()
+active_pad = ContextVar("active_pad", default=scratchpad)
 
 
 def get_compiled_memory():
-    return compiled_scratchpad_memory(
+    scratchpad = active_pad.get()
+    return "\n".join(scratchpad.retrieved_memories)[-4000:] + "\n" + compiled_scratchpad_memory(
         # Planning
         current_goal=scratchpad.get_current_goal(),
         subtasks=scratchpad.get_subtasks(),

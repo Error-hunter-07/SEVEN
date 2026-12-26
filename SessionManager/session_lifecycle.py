@@ -11,7 +11,7 @@ from SessionManager import session_finalization
 from SessionManager.session_recovery import recover_stale_sessions, render_conversation_snippet
 from SessionManager.reflection_consolidation import consolidate_reflections
 
-from MemoryManagement.shortterm_memory.scratchpad import scratchpad
+from MemoryManagement.shortterm_memory.scratchpad import active_pad
 from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory
 import SessionManager.session_memory_tracker as session_memory_tracker
 import Database.sessions.active_sessions_db_client as active_sessions_db_client
@@ -53,9 +53,9 @@ def on_session_end(session_id: str) -> None:
 
     # Task state belongs in the session narrative. Only reviewed reflections,
     # explicit saves and semantic extraction can promote a lasting fact.
-    goal = scratchpad.get_current_goal()
-    completed_subtasks = scratchpad.get_completed_subtasks()
-    last_error = scratchpad.get_last_error()
+    goal = active_pad.get().get_current_goal()
+    completed_subtasks = active_pad.get().get_completed_subtasks()
+    last_error = active_pad.get().get_last_error()
 
     try:
         import Tools.working_memory_tool as working_memory_tool
@@ -131,7 +131,7 @@ def on_session_end(session_id: str) -> None:
             summary_result = episodic_summarizer.summarize_session(
                 goal=goal,
                 completed_subtasks=completed_subtasks,
-                memory_updates=scratchpad.get_memory_updates(),
+                memory_updates=active_pad.get().get_memory_updates(),
                 last_error=last_error,
                 turn_count=turn_count,
                 chunk_summaries=chunk_summaries,
@@ -169,7 +169,7 @@ def on_session_end(session_id: str) -> None:
             session_id,
         )
 
-    scratchpad.reset()
+    active_pad.get().reset()
     log.info("Session %s ended — scratchpad promoted and cleared.", session_id)
 
 
@@ -241,5 +241,5 @@ def on_session_start(session_id: str, user_query: str = "") -> None:
 
     if context:
         # Store as a retrieved memory so it appears in the scratchpad
-        scratchpad.add_retrieved_context(context)
+        active_pad.get().add_retrieved_context(context)
     log.info("Session %s started with semantic context.", session_id)
