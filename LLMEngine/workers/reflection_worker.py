@@ -272,6 +272,8 @@ def _call_llm(job: _ReflectionJob):
             role    = "background",
             timeout = _REQUEST_TIMEOUT,
         )
+        if response.finish_reason == "length":
+            return None
         raw = response.content.strip()
     except Exception as e:
         log.error("reflection_worker LLM call failed: %s", e, exc_info=True)

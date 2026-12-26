@@ -208,6 +208,8 @@ def _call_llm_text(system_prompt: str, user_content: str, max_tokens: int = 1600
             role="background",
             timeout=_REQUEST_TIMEOUT,
         )
+        if response.finish_reason == "length":
+            return None
         text = response.content.strip()
         text = _strip_hidden_reasoning(text)
         return text or None
@@ -355,6 +357,21 @@ def summarize_chunk(turns: list[tuple[str, str]]) -> str | None:
         return None
 
     user_content = "\n".join(lines)
+    # Split oversized evidence before inference. Preserve the entire range or retry it.
+    if len(user_content.encode("utf8")) > 12000:
+        if len(turns) > 1:
+            middle = len(turns) // 2
+            batches = [turns[:middle], turns[middle:]]
+        else:
+            user, assistant = turns[0]
+            if len(user) >= len(assistant):
+                split = len(user) // 2
+                batches = [[(user[:split], "")], [(user[split:], assistant)]]
+            else:
+                split = len(assistant) // 2
+                batches = [[(user, assistant[:split])], [("", assistant[split:])]]
+        notes = [summarize_chunk(batch) for batch in batches]
+        return "\n".join(notes) if all(notes) else None
 
     # max_tokens=1400: bumped up from 900 as extra headroom on top of the
     # --jinja fix in Runtime/process_manager.py (which is what actually

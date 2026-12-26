@@ -10,6 +10,8 @@ class LlamaCppClient:
                  timeout: float = 120.0) -> CompletionResult:
         try:
             with request_slot(payload, role) as (url, body):
+                from GlobalHelpers.token_counter import validate_payload
+                validate_payload(body, "background" if ":8082/" in url else "main")
                 response = requests.post(url, json=body, timeout=timeout)
                 response.raise_for_status()
                 data = response.json()

@@ -18,8 +18,6 @@ requests~=2.32
 # ── Environment / config ────────────────────────────────────────────
 python-dotenv~=1.0
 
-# ── Tokenisation (context window token counting) ────────────────────
-tiktoken~=0.7
 
 # ── Vector DB + embeddings ───────────────────────────────────────────
 # chromadb 0.5.x and 1.0.x require compiling chroma-hnswlib from C++ source

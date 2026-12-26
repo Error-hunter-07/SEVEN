@@ -90,8 +90,7 @@ class ChromaClient(VectorDBClient):
                 )
             ]
         except Exception as e:
-            log.error("search error: %s", e, exc_info=True)
-            return []
+            raise RuntimeError("Vector search unavailable") from e
 
     def get(self, id: str) -> dict | None:
         try:
@@ -120,8 +119,7 @@ class ChromaClient(VectorDBClient):
                 for i, d, m in zip(raw["ids"], raw["documents"], raw["metadatas"])
             ]
         except Exception as e:
-            log.error("get_many error: %s", e, exc_info=True)
-            return []
+            raise RuntimeError("Vector records unavailable") from e
 
     def get_by_metadata(self, where: dict, limit: int | None = None) -> list[dict]:
         """
@@ -149,8 +147,7 @@ class ChromaClient(VectorDBClient):
                 for i, d, m in zip(raw["ids"], raw["documents"], raw["metadatas"])
             ]
         except Exception as e:
-            log.error("get_by_metadata error: %s", e, exc_info=True)
-            return []
+            raise RuntimeError("Vector metadata unavailable") from e
 
     def list_metadata(self) -> list[tuple[str, dict]]:
         rows = self._collection.get(include=["metadatas"])

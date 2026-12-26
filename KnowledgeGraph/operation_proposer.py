@@ -213,13 +213,10 @@ def _parse_response(raw, bundle, valid_ids: set[str]):
     if not raw_ops:
         return []
 
-    return [
-        op for op in (_parse_operation(r, valid_ids) for r in raw_ops)
-        if op is not None
-    ]
+    ops = [_parse_operation(row, valid_ids) for row in raw_ops]
+    return ops if all(ops) else None
 
 
-# Public API
 def propose_operations(
     resolved: list[ResolutionResult],
     subgraph: Subgraph,
@@ -307,6 +304,8 @@ def propose_operations(
             role="main",
             timeout=OPERATION_PROPOSAL_TIMEOUT,
         )
+        if response.finish_reason == "length":
+            return None
         raw = response.content.strip()
     except CompletionTimeout as e:
         retries += 1

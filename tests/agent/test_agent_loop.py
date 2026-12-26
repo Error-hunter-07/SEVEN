@@ -78,15 +78,6 @@ def test_loop_never_exceeds_five_iterations_and_final_call_has_no_tools():
 
 
 def test_scratchpad_records_task_iteration_and_verified_result_summaries(monkeypatch):
-    import tiktoken
-
-    class FakeEncoding:
-        def encode(self, text):
-            return text.split()
-
-    # The scratchpad summarizer imports token_counter; avoid a network fetch
-    # for tiktoken's encoding data in this isolated state test.
-    monkeypatch.setattr(tiktoken, "get_encoding", lambda _name: FakeEncoding())
     from MemoryManagement.shortterm_memory.scratchpad import Scratchpad
 
     scratchpad = Scratchpad()

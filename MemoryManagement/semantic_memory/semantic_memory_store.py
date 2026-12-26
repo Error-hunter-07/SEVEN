@@ -283,7 +283,11 @@ class SemanticMemory:
         Same as retrieve() but returns a formatted string ready to inject
         into the system prompt (used by memory_retriever.py).
         """
-        memories = self.retrieve(query=query, k=k, min_importance=min_importance, category=category, update_access=False)   # never write during prompt building
+        try:
+            memories = self.retrieve(query=query, k=k, min_importance=min_importance, category=category, update_access=False)
+        except RuntimeError:
+            log.exception("Optional evidence unavailable")
+            return ""   # never write during prompt building
 
         RELEVANCE_THRESHOLD = 0.5
         

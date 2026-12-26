@@ -63,6 +63,9 @@ def _search_exact_name(query: str) -> Tuple[set, list]:
     """
     keywords = _extract_names(query)
     tier1, tier2, seen = set(), [], set()
+    exact = kg_nodes_db_client.get_node_by_name(query.strip())
+    if exact:
+        tier1.add(exact["id"])
     for kw in keywords:
         if len(kw) < 3:
             continue
@@ -80,7 +83,7 @@ def _search_alias(query: str) -> list:
     this string is a registered alternate name for the node)."""
     words = _extract_names(query)
     tier1 = []
-    for w in words:
+    for w in [query.strip(), *words]:
         node = kg_node_aliases_db_client.get_node_by_alias(w)
         if node is None:
             continue
@@ -235,7 +238,7 @@ def select_seed_nodes(
 
     # Reserve slots only for distinct semantic alternatives that exist.
     alternatives = [nid for nid in tier2_sorted if nid not in tier1_sorted]
-    reserved = min(reserve_semantic_slots, len(alternatives), max(top_n, 0))
+    reserved = min(reserve_semantic_slots, len(alternatives), max(top_n - len(tier1_sorted), 0))
     exact_count = max(top_n - reserved, 0)
     seed_ids = tier1_sorted[:exact_count] + alternatives[:reserved]
     seed_ids += [nid for nid in tier1_sorted[exact_count:] if nid not in seed_ids]

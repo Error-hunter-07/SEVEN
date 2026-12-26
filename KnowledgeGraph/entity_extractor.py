@@ -322,8 +322,8 @@ def _parse_response(
         # A wrong JSON shape is a failed extraction, never an empty success.
         return None
 
-    raw_entities  = parsed.get("entities")           or []
-    raw_relations = parsed.get("candidate_relations") or []
+    raw_entities = parsed.get("entities")
+    raw_relations = parsed.get("candidate_relations")
 
     if not isinstance(raw_entities, list) or not isinstance(raw_relations, list):
         return None
@@ -332,6 +332,8 @@ def _parse_response(
     valid_names         = {e.name for e in entities}
     candidate_relations = _parse_candidate_relations(raw_relations, valid_names)
 
+    if len(entities) != len(raw_entities) or len(candidate_relations) != len(raw_relations):
+        return None
     log.info(
         "_parse_response: session=%s → %d entities, %d candidate_relations.",
         session_id, len(entities), len(candidate_relations),
