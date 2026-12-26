@@ -4,7 +4,7 @@
 
 ## Startup
 
-Run `python -m LLMEngine.cli`. The application context configures logging, initializes SQLite, starts Chroma initialization and boots the main model. An optional background server starts separately. When Chroma is ready, the semantic backend is attached and maintenance starts. The extraction, chunk and reflection consumers start before the recovery sweep. Startup briefly waits for pending chunks, then registers the current session.
+Run `python -m LLMEngine.cli`. The application context configures logging, initializes SQLite, starts Chroma initialization and boots the main model. A configured background server completes its readiness check before workers start. When Chroma is ready, the semantic backend is attached and maintenance starts. The extraction, chunk and reflection consumers start before the recovery sweep. Startup briefly waits for pending chunks, then registers the current session.
 
 ## Session lifecycle
 
@@ -47,3 +47,18 @@ The `/sleep` command processes pending graph sessions. Each session is hydrated,
 The history manager retains recent user turns with their tool messages. The token manager caps the configured context at 32,000 tokens before response and safety reserves. Optional evidence and older history are trimmed to fit. Counts use the configured local token-counting helper and remain estimates of model-template usage.
 
 See [memory architecture](MemoryArchitecture.md) and [tool architecture](ToolArchitecture.md).
+
+
+## Phase 1 service contract
+
+Each service instance owns its conversation, scratchpad and turn lock.
+Use `ask_result()` for structured outcomes, action receipts, persistence status,
+warnings and completion reason. The CLI uses `ask()` for text. Session-scoped
+resume is the default for the service. The single-owner CLI can explicitly
+inspect interrupted writes from earlier sessions.
+
+Model calls happen outside the turn transaction. The journal transition,
+completed turn, conversation snapshot, eligible extraction and any five-turn
+chunk intent commit together. A database failure leaves the response marked
+unsaved. Failed answers and partial turns do not queue automatic extraction.
+A completed action can still be reconciled when its answer was interrupted.
