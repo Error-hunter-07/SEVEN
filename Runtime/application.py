@@ -45,13 +45,19 @@ def _running_application():
         chunk_summary_worker.flush_and_wait(timeout=5)
         service = AgentTurnService(generate_universal_session_id())
         with service.context.bind():
-            on_session_start(service.session_id)
+            handler = on_session_start(service.session_id)
             try:
                 working_memory_lifecycle.start()
                 episodic_memory_lifecycle.start()
                 yield service
             finally:
-                _flush_session(service)
+                try:
+                    _flush_session(service)
+                finally:
+                    if handler is not None:
+                        import logging
+                        logging.getLogger().removeHandler(handler)
+                        handler.close()
     finally:
         try:
             from LLMEngine.workers import durable_jobs_worker

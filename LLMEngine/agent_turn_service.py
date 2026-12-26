@@ -1,5 +1,5 @@
 """Coordinate a single interactive session and its durable turn records."""
-from functools import partial
+import json
 
 from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
 from Database.sessions import active_sessions_db_client
@@ -19,31 +19,6 @@ log = get_logger(__name__)
 CHUNK_INTERVAL_TURNS = 5
 
 
-def run_recorded_turn(session_id, query, progress_callback, run_turn, execute):
-    try:
-        turn_id = turns.create_turn(session_id, query)
-    except Exception:
-        log.exception("Could not start durable turn")
-        return "Cannot record this turn. No tools were run."
-    try:
-        answer = run_turn(query, progress_callback,
-                          partial(execute, turn_id=turn_id), turn_id)
-    except Exception:
-        log.exception("Interrupted agent turn %s", turn_id)
-        turns.update_turn_status(turn_id, "partial")
-        if executions.get_tool_executions(turn_id):
-            report = "\n".join(f"{row['name']}: {row['status']}" for row in executions.get_tool_executions(turn_id))
-            return report + f"\nResponse interrupted. Use /resume {turn_id} to check the saved actions."
-        return "The local model could not complete this response."
-    failures = [row for row in executions.get_tool_executions(turn_id) if row["status"] != "succeeded"]
-    if failures:
-        answer = "Unconfirmed actions: " + ", ".join(row["name"] for row in failures) + "\n" + answer
-    # Preserve the loop outcome in the durable journal when available.
-    status = "partial" if failures else "completed"
-    turns.update_turn_status(turn_id, status)
-    return answer
-
-
 @dataclass(frozen=True)
 class TurnResult:
     turn_id: str
@@ -53,6 +28,7 @@ class TurnResult:
     persistence_status: str
     actions: tuple = ()
     warnings: tuple = ()
+    finish_reason: str | None = None
 
 
 class AgentTurnService:
@@ -69,6 +45,7 @@ class AgentTurnService:
     def ask_result(self, query, progress_callback=None):
         with self.context.turn_lock, self.context.bind():
             result = self._record(query, progress_callback)
+            self.context.pad.state["execution"]["task_status"] = result.status
             if progress_callback:
                 try:
                     progress_callback(AgentProgress(self.context.pad.state["execution"]["agent_iteration"],
@@ -86,17 +63,28 @@ class AgentTurnService:
         actions = ()
         answer = ""
         try:
-            loop = self._run_turn(query, progress, partial(tool_executor.execute_tool_calls, turn_id=tid), tid)
+            issues = []
+            def dispatch(**kwargs):
+                results = tool_executor.execute_tool_calls(turn_id=tid, **kwargs)
+                for value in results.values():
+                    outcome = json.loads(value)
+                    if outcome["status"] != "succeeded":
+                        issues.append(outcome.get("error_code") or outcome["status"])
+                return results
+
+            loop = self._run_turn(query, progress, dispatch)
             answer = loop.final_text
             actions = tuple((r["name"], r["status"]) for r in executions.get_tool_executions(tid))
             failures = [name for name, status in actions if status != "succeeded"]
+            if issues and not failures:
+                failures = list(dict.fromkeys(issues))
             status = "partial" if failures else loop.status
             if failures:
                 answer = "Unconfirmed actions: " + ", ".join(failures) + "\n" + answer
-            if status == "failed":
+            if loop.status == "failed":
                 turns.update_turn_status(tid, "partial" if actions else "failed")
                 return TurnResult(tid, self.session_id, "partial" if actions else "failed",
-                                  answer + (f" Use /resume {tid}." if actions else ""), "journal", actions)
+                                  answer + (f" Use /resume {tid}." if actions else ""), "journal", actions, tuple(issues), loop.finish_reason)
             history = self.context.messages + [{"role": "user", "content": query}] + loop.history_messages
             history[-1] = {"role": "assistant", "content": answer}
             pending = self.pending_chunk + [(query, answer)]
@@ -118,7 +106,7 @@ class AgentTurnService:
                 turns.update_turn_status(tid, status)
             self.context.messages = history
             self.pending_chunk = pending
-            return TurnResult(tid, self.session_id, status, answer, "saved", actions)
+            return TurnResult(tid, self.session_id, status, answer, "saved", actions, tuple(issues), loop.finish_reason)
         except (Exception, KeyboardInterrupt) as exc:
             log.exception("Interrupted turn %s", tid)
             status = "partial" if answer else "failed"
@@ -126,6 +114,8 @@ class AgentTurnService:
                 actions = tuple((r["name"], r["status"]) for r in executions.get_tool_executions(tid))
                 if actions:
                     status = "partial"
+                if isinstance(exc, KeyboardInterrupt) and not actions:
+                    status = "cancelled"
                 turns.update_turn_status(tid, status)
             except Exception:
                 log.exception("Journal unavailable")
@@ -133,15 +123,17 @@ class AgentTurnService:
                 raise
             warning = "Response was not saved." if answer else "Could not complete this response."
             if actions:
+                warning += "\n" + "\n".join(f"{name}: {state}" for name, state in actions)
                 warning += f" Use /resume {tid} to check recorded actions."
             return TurnResult(tid, self.session_id, status, (answer + "\n" + warning).strip(),
                               "unsaved", actions, (warning,))
 
-    def resume(self, turn_id=None):
+    def resume(self, turn_id=None, *, previous_session=False):
         with self.context.turn_lock, self.context.bind():
-            return agent_turn_recovery.resume_turn(turn_id, self.complete, self.context, self.session_id)
+            scope = None if previous_session else self.session_id
+            return agent_turn_recovery.resume_turn(turn_id, self.complete, self.context, scope)
 
-    def _run_turn(self, query, progress_callback, execute_tools, turn_id):
+    def _run_turn(self, query, progress_callback, execute_tools):
         if not self.context.messages:
             self.context.messages.append({"role": "system", "content": prompt_builder.SYSTEM_PROMPT})
 

@@ -18,6 +18,8 @@ def _show_agent_progress(event) -> None:
         print(f"[Agent] Iteration {event.iteration}/{MAX_TOOL_ITERATIONS_PER_TASK}: checking tool results", flush=True)
     elif event.status == "complete":
         print(f"[Agent] Task finished after {event.iteration} tool iteration(s).", flush=True)
+    elif event.status in ("partial", "failed", "cancelled"):
+        print(f"[Agent] Turn {event.status}.", flush=True)
     elif event.status == "iteration_limit":
         print("[Agent] Iteration limit reached; summarizing verified progress.", flush=True)
 
@@ -102,7 +104,7 @@ def run() -> None:
                     _handle_sleep(command[len("/sleep"):].strip())
                     continue
                 if command.split(maxsplit=1)[:1] == ["/resume"]:
-                    answer = service.resume(command[7:].strip() or None)
+                    answer = service.resume(command[7:].strip() or None, previous_session=True)
                 else:
                     answer = service.ask(query, progress_callback=_show_agent_progress)
                 print("\nAssistant:")

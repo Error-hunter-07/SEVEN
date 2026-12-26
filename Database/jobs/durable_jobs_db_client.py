@@ -141,3 +141,9 @@ def dead_jobs(kind=None):
     return [dict(r) for r in local_db.get_connection().execute("""
         SELECT id,kind,error,attempts FROM durable_jobs
         WHERE state='dead' AND (? IS NULL OR kind=?) ORDER BY created""", (kind, kind))]
+
+
+def created_at(job_id):
+    row = local_db.get_connection().execute(
+        "SELECT created FROM durable_jobs WHERE id=?", (job_id,)).fetchone()
+    return row[0] if row else None

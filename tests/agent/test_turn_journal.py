@@ -13,14 +13,17 @@ def test_timeout_and_resume_never_repeat_insert(monkeypatch):
     call = {"id": "native", "function": {"name": "add_scratchpad_memory_update",
             "arguments": {"memory_type": "working_memory", "key": "note", "value": "hello"}}}
 
-    def interrupted(query, progress, execute, turn_id):
-        result = execute(native_tool_calls=[call])
+    def interrupted(query, progress, execute):
+        result = execute(text="", native_tool_calls=[call])
         assert json.loads(result["native"])["record_id"]
-        assert execute(native_tool_calls=[call]) == result
+        assert execute(text="", native_tool_calls=[call]) == result
         raise TimeoutError
 
-    answer = agent_turn_service.run_recorded_turn("write-test", "save note", None, interrupted, executor.execute_tool_calls)
+    service = agent_turn_service.AgentTurnService("write-test")
+    monkeypatch.setattr(service, "_run_turn", interrupted)
+    answer = service.ask("save note")
     assert "/resume" in answer and "succeeded" in answer
+    assert executions.get_tool_executions(turns.get_interrupted_turn()["id"])[0]["status"] == "succeeded"
     turn = turns.get_interrupted_turn()
     complete = Mock(return_value={"text": "Saved"})
     assert "succeeded" in agent_turn_recovery.resume_turn(turn["id"], complete, Mock())

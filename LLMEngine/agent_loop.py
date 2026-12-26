@@ -36,6 +36,7 @@ class AgentLoopResult:
     iteration_limit_reached: bool = False
     tool_names: list[str] = field(default_factory=list)
     status: str = "completed"
+    finish_reason: str | None = None
 
 
 class CompletionProvider(Protocol):
@@ -101,7 +102,7 @@ def run_agent_loop(
         if response.get("finish_reason") == "length":
             native_calls = tag_calls = []
             if "<tool_call" in text or "<|tool_call" in text:
-                text = ""
+                text = "The response was truncated. No further tool actions were executed."
         if not native_calls and not tag_calls:
             final_text = strip_tool_call_tags(text or "").strip()
             if not final_text:
@@ -110,12 +111,13 @@ def run_agent_loop(
             history_messages.append(assistant_message)
             # A length stop or empty response cannot establish completion.
             status = "partial" if response.get("finish_reason") == "length" else "complete"
-            if not strip_tool_call_tags(text).strip():
+            if not strip_tool_call_tags(text).strip() and response.get("finish_reason") != "length":
                 status = "failed"
             notify(AgentProgress(tool_iterations, status, "Response " + status))
             return AgentLoopResult(
                 final_text, history_messages, tool_iterations,
                 tool_names=executed_tool_names, status=status if status != "complete" else "completed",
+                finish_reason=response.get("finish_reason"),
             )
 
         signatures = [signature(c) for c in native_calls + tag_calls]

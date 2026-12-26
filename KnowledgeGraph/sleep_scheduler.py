@@ -253,9 +253,11 @@ def _process_bundle(bundle, report):
                 or operation.node_id and operation.node_id not in allowed_nodes
                 or operation.edge_id and operation.edge_id not in allowed_edges
                 or any(mid not in allowed_memories for mid in operation.evidence_memory_ids)):
-                report.ops_rejected += 1
-                continue
-            _execute_valid_ops(validate_operations([operation], strict=True), changes)
+                raise ValueError("Unknown graph evidence or target")
+            checked = validate_operations([operation], strict=True)
+            if any(not item.is_valid and not item.duplicate_edge_id for item in checked):
+                raise ValueError("Invalid proposed graph change")
+            _execute_valid_ops(checked, changes)
         _link_memories_to_nodes(resolved, bundle, changes)
         _require_write(mark_processed(bundle.session_id), "acknowledge sleep session")
 

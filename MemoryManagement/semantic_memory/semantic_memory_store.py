@@ -19,7 +19,8 @@ from GlobalHelpers.logger import get_logger
 from Database.memory import memory_reviews_db_client
 from .fact_matcher import Claim, Decision, candidates, compare_facts
 from Database.memory import semantic_write_operations_db_client as journal
-from .memory_write_context import execution_id
+from .memory_write_context import execution_id, source_time
+import time
 
 log = get_logger(__name__)
 _write_lock = threading.RLock()
@@ -73,6 +74,7 @@ class SemanticMemory:
         fields = {k: str(fact[k]) if fact.get(k) is not None else "" for k in
                   ("subject", "attribute", "unit", "period", "scope", "value")}
         fields.update(category=category, polarity=polarity, correction=fact.get("correction") is True)
+        fields["source_time"] = source_time.get() or time.time()
         incoming = Claim(text, fields)
         corrections = []
         review = False
@@ -94,7 +96,10 @@ class SemanticMemory:
                     return self._apply(journal.prepare(key, row["id"], {"patch": patch}))
                 return row["id"] if self._db.update(id=row["id"], metadata=patch) else None
             if decision == Decision.CORRECTION:
-                corrections.append(row["id"])
+                if meta.get("source_time", 0) > fields["source_time"]:
+                    decision = Decision.REVIEW
+                else:
+                    corrections.append(row["id"])
             if decision == Decision.REVIEW:
                 review = True
                 review_candidates.append(row["id"])

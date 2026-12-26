@@ -190,7 +190,7 @@ def _format_recent_episodes(episodes: list) -> str:
     return "\n".join(lines)
 
 
-def on_session_start(session_id: str, user_query: str = "") -> None:
+def on_session_start(session_id: str, user_query: str = ""):
     """
     Called at the beginning of every session.
     Sweeps for any previous session that crashed without a clean
@@ -201,8 +201,9 @@ def on_session_start(session_id: str, user_query: str = "") -> None:
     # Set the active session id for log lines and create a per-session file
     set_session_id(session_id)
     try:
-        attach_session_file_handler(session_id)
+        handler = attach_session_file_handler(session_id)
     except Exception:
+        handler = None
         log.exception("Failed to attach session file handler for %s", session_id)
 
     # Crash recovery: must run BEFORE this session registers itself,
@@ -245,3 +246,4 @@ def on_session_start(session_id: str, user_query: str = "") -> None:
         # Store as a retrieved memory so it appears in the scratchpad
         active_pad.get().add_retrieved_context(context)
     log.info("Session %s started with semantic context.", session_id)
+    return handler

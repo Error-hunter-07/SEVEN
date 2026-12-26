@@ -150,6 +150,12 @@ def _parse_operation(raw, valid_ids: set[str]):
         if val is None or (isinstance(val, (str, list)) and not val):
             return None
 
+    if "confidence" in raw and (type(raw["confidence"]) not in (float, int)
+                                or not 0 <= raw["confidence"] <= 1):
+        return None
+    evidence = raw.get("evidence_memory_ids", [])
+    if not isinstance(evidence, list) or any(not isinstance(mid, str) or not mid for mid in evidence):
+        return None
     op = ProposedOperation(op_type=op_type, raw=raw)
 
     try:
