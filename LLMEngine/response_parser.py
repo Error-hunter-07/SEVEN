@@ -25,7 +25,7 @@ so any code importing the old name gets storage-safe behaviour, not ANSI.
 
 import re
 
-# Mirrors ToolCalling/parser.py's tolerant tag matcher — see that file for
+# Mirrors ToolCalling/tool_call_parser.py's tolerant tag matcher — see that file for
 # why: some local models emit a pipe-delimited variant of the tool-call
 # wrapper instead of the canonical <tool_call>...</tool_call>. Whether or
 # not the payload inside parses as valid JSON and actually executes, the

@@ -47,7 +47,7 @@ def test_scratchpad_task_lifecycle():
 
 
 def test_tool_registry_is_well_formed():
-    from ToolCalling.register import registry
+    from ToolCalling.tool_catalog import registry
 
     tools = registry.list_tools()
     assert tools

@@ -8,9 +8,9 @@ summarize results but cannot request more tools.
 """
 
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Protocol
 
-from ToolCalling.parser import parse_tool_calls
+from ToolCalling.tool_call_parser import parse_tool_calls
 from LLMEngine.response_parser import strip_tool_call_tags
 
 MAX_TOOL_ITERATIONS_PER_TASK = 5
@@ -35,11 +35,21 @@ class AgentLoopResult:
     tool_names: list[str] = field(default_factory=list)
 
 
+class CompletionProvider(Protocol):
+    def __call__(self, messages: list[dict], *, use_tools: bool,
+                 allowed_tool_names: frozenset[str] | None = None) -> dict: ...
+
+
+class ToolExecutor(Protocol):
+    def __call__(self, *, text: str, native_tool_calls: list,
+                 allowed_tool_names: frozenset[str] | None = None) -> dict[str, str]: ...
+
+
 def run_agent_loop(
     initial_messages: list[dict],
-    complete: Callable,
-    execute_tools: Callable,
-    on_progress: Callable | None = None,
+    complete: CompletionProvider,
+    execute_tools: ToolExecutor,
+    on_progress: Callable[[AgentProgress], None] | None = None,
     max_iterations: int = MAX_TOOL_ITERATIONS_PER_TASK,
 ) -> AgentLoopResult:
     """Run a task until the model stops requesting tools or the cap is hit.

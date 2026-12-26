@@ -34,7 +34,7 @@ def run(session_id, query, progress_callback, run_turn, execute):
 def resume_turn(turn_id, request_completion, history_manager):
     """Rebuild the missing response from receipts with all tools disabled."""
     from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
-    from ToolCalling.mutations import reconcile
+    from ToolCalling.tool_execution_service import reconcile
 
     turn = turns.get_interrupted_turn(turn_id)
     if not turn:

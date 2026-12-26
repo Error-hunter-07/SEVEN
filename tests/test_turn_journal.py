@@ -6,7 +6,7 @@ def test_timeout_and_resume_never_repeat_insert(monkeypatch):
     from Database import local_db
     from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
     from LLMEngine import turn_recovery
-    from ToolCalling import executor
+    from ToolCalling import tool_executor as executor
     from Tools import working_memory_tool
 
     monkeypatch.setattr(working_memory_tool, "_get_session_id", lambda: "write-test")
@@ -33,11 +33,11 @@ def test_timeout_and_resume_never_repeat_insert(monkeypatch):
 def test_uncertain_external_write_is_not_reissued(monkeypatch):
     from Database import chroma_db
     from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
-    from ToolCalling import mutations
+    from ToolCalling import tool_execution_service as mutations
 
     turn = turns.create_turn("s", "remember")
     args = {"text": "memory"}
-    key, _ = executions.claim_tool_execution(turn, mutations.SEMANTIC, args)
+    key, _ = executions.claim_tool_execution(turn, "store_semantic_memory", args)
     monkeypatch.setattr(chroma_db, "semantic_memory_db", None)
     assert "unknown" in mutations.reconcile(turn)
     db = Mock()
@@ -51,7 +51,7 @@ def test_receipt_failure_rolls_back_write_and_scratchpad(monkeypatch):
     import pytest
     from Database import local_db
     from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
-    from ToolCalling import executor
+    from ToolCalling import tool_executor as executor
     from Tools import working_memory_tool
     from MemoryManagement.shortterm_memory.scratchpad import scratchpad
 

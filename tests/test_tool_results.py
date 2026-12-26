@@ -7,7 +7,7 @@ import pytest
 @pytest.mark.parametrize("args", [{"update": True}, {"update": True, "memory_id": "absent"},
                                    {"memory_type": "unsupported"}])
 def test_unconfirmed_updates_never_record_success(monkeypatch, args):
-    from ToolCalling.executor import _run_call
+    from ToolCalling.tool_executor import _run_call
     from Tools import working_memory_tool as working
     from MemoryManagement.shortterm_memory.scratchpad import scratchpad
     monkeypatch.setattr(working.working_memory_db_client, "update_working_memory", Mock(return_value=False))
@@ -19,7 +19,7 @@ def test_unconfirmed_updates_never_record_success(monkeypatch, args):
 
 
 def test_semantic_write_requires_id(monkeypatch):
-    from ToolCalling.executor import _run_call
+    from ToolCalling.tool_executor import _run_call
     from Tools.semantic_memory_tool import semantic_memory
     monkeypatch.setattr(semantic_memory, "store", Mock(side_effect=[None, "confirmed"]))
     call = {"tool": "store_semantic_memory", "arguments": {"text": "I like tea"}}

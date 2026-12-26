@@ -1,5 +1,5 @@
 """
-ToolCalling/executor.py
+ToolCalling/tool_executor.py
 
 Executes tool calls emitted by the LLM. Handles two sources of tool calls:
   1. Tag-based (<tool_call>...</tool_call>) — parsed from the raw
@@ -16,10 +16,10 @@ All tool results are truncated to 2000 chars to prevent prompt overflow.
 """
 
 import json
-from . import mutations
-from .results import ToolResult, failure
-from .parser import parse_tool_calls
-from .register import registry
+from . import tool_execution_service
+from .tool_result import ToolResult, failure
+from .tool_call_parser import parse_tool_calls
+from .tool_catalog import registry
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -50,8 +50,9 @@ def execute_tool_calls(
         except (TypeError, ValueError):
             return failure("INVALID_ARGUMENTS", "Invalid tool arguments.").encode()
         if key not in seen:
-            if turn_id and call.get("tool") in {mutations.WORKING, mutations.SEMANTIC}:
-                seen[key] = mutations.execute(turn_id, call, _invoke)
+            tool = registry.get_tool(call.get("tool"))
+            if turn_id and tool and tool.execution_policy:
+                seen[key] = tool_execution_service.execute(turn_id, call, _invoke, tool.execution_policy)
             else:
                 seen[key] = _run_call(call)
         return seen[key]
@@ -126,6 +127,6 @@ def _invoke(call: dict) -> ToolResult:
         return result
     if result is None or result is False:
         return failure("OPERATION_FAILED", "Tool did not confirm completion.", retryable=True)
-    if tool_name in {"store_semantic_memory", "add_scratchpad_memory_update"}:
-        return ToolResult("succeeded", "Memory saved.", record_id=str(result))
+    if tool.execution_policy:
+        return ToolResult("succeeded", "Write confirmed.", record_id=str(result))
     return ToolResult("succeeded", "Completed.", data=result)

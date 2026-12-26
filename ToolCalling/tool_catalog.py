@@ -1,46 +1,13 @@
-"""
-ToolCalling/register.py
-
-Central registry of all tools the LLM can call. The ToolRegistry maps
-tool names to Tool objects (name, description, parameters, callable).
-
-Tools are registered once at module load time. The LLM sees them as
-OpenAI-compatible function schemas via ToolCalling/tool_schema.py, and
-ToolCalling/executor.py dispatches incoming tool calls to the matching
-registered function.
-
-Current registered tools:
-  - Scratchpad: update/get state, summaries, goals, subtasks
-  - Working memory: insert/update/get entries
-  - Semantic memory: store/search long-term facts
-  - Episodic memory: search/browse past sessions
-  - Knowledge Graph: query entity relationships
-"""
-
-from Tools.tool import Tool
+"""SEVEN tool definitions, schemas and persistent write policies."""
+from .execution_policies.sqlite_write_policy import SQLiteWritePolicy
+from .execution_policies.vector_write_policy import VectorWritePolicy
+from .tool_registry import ToolRegistry
+from ToolCalling.tool_definition import Tool
 import Tools.scratchpad_tool as scratchpad_tool
 import Tools.working_memory_tool as working_memory_tool
 import Tools.semantic_memory_tool as semantic_memory_tool
 import Tools.episodic_memory_tool as episodic_memory_tool
 import Tools.kg_query_tool as kg_query_tool
-
-class ToolRegistry:
-
-    def __init__(self):
-        self.tools = {}
-
-    def register_tool(self, tool: Tool):
-        self.tools[tool.name] = tool
-
-    def register(self, tool: Tool):
-        self.register_tool(tool)
-
-    def get_tool(self, name):
-        return self.tools.get(name)
-
-    def list_tools(self):
-        return list(self.tools.values())
-
 
 registry = ToolRegistry()
 
@@ -90,6 +57,7 @@ registry.register(
 registry.register(
     Tool(
         name="add_scratchpad_memory_update",
+        execution_policy=SQLiteWritePolicy(),
         description=(
                 "Inserts or updates a working memory entry. "
                 "Default to update=False (insert) for anything new. "
@@ -134,6 +102,7 @@ registry.register(
 registry.register(
     Tool(
         name="store_semantic_memory",
+        execution_policy=VectorWritePolicy(),
         description=(
             "Save an important long-term memory fact about the user. "
             "Use this when the user shares something worth remembering across sessions: "
@@ -225,7 +194,7 @@ registry.register(
     )
 )
 
-# KnowledgeGraph Tools 
+# KnowledgeGraph Tools
 
 registry.register(
     Tool(
@@ -247,89 +216,3 @@ registry.register(
         func=kg_query_tool.query_knowledge_graph_tool
     )
 )
-
-
-# Direct DB tools remain commented out — LLM accesses memory only through
-# the scratchpad bridge. Procedural memory will follow the same pattern:
-# its own bridge tool registered here, no direct DB tool exposed to the LLM.
-
-# registry.register(Tool(name="insert_working_memory", ...))
-# registry.register(Tool(name="update_working_memory", ...))
-# registry.register(Tool(name="get_working_memory", ...))
-# registry.register(Tool(name="get_all_working_memory_current_session", ...))
-# registry.register(Tool(name="delete_working_memory", ...))
-# registry.register(Tool(name="add_scratchpad_retrieved_context", ...))
-
-# registry.register(
-#     Tool(
-#         name="insert_working_memory",
-#         description="Inserts a new piece of working memory for the current session.",
-#         parameters={
-#             "memory_type": "The type/category of the memory.",
-#             "key": "A key or title for the memory.",
-#             "value": "The content of the memory.",
-#             "priority": "A number between 0 and 1 indicating the priority of the memory (default is 0.5).",
-#             "relevance": "A number between 0 and 1 indicating the relevance of the memory (default is 0.5).",
-#             "expires_at": "An optional timestamp indicating when the memory expires.",
-#             "source": "An optional string indicating the source of the memory.",
-#             "tags": "An optional list of tags associated with the memory."
-#         },
-#         func=working_memory_tool.insert_working_memory
-#     )
-# )
-
-# registry.register(
-#     Tool(
-#         name="update_working_memory",
-#         description="Updates a piece of working memory by its ID.",
-#         parameters={
-#             "memory_id": "The ID of the memory to update.",
-#             "key": "An optional new key or title for the memory.",
-#             "value": "An optional new content for the memory.",
-#             "priority": "An optional new priority for the memory (number between 0 and 1).",
-#             "relevance": "An optional new relevance for the memory (number between 0 and 1).",
-#             "expires_at": "An optional new expiration timestamp for the memory.",
-#             "source": "An optional new source string for the memory.",
-#             "tags": "An optional new list of tags for the memory."
-#         },
-#         func=working_memory_tool.update_working_memory
-#     )
-# )
-
-
-
-# registry.register(
-#     Tool(
-#         name="get_working_memory",
-#         description="Retrieves a piece of working memory by its ID.",
-#         parameters={"memory_id": "The ID of the memory to retrieve."},
-#         func=working_memory_tool.get_working_memory
-#     )
-# )
-
-# registry.register(
-#     Tool(
-#         name="get_all_working_memory_current_session",
-#         description="Retrieves all working memory for the current session.",
-#         parameters={},
-#         func=working_memory_tool.get_all_working_memory_current_session
-#     )
-# )
-
-# registry.register(
-#     Tool(
-#         name="add_scratchpad_retrieved_context",
-#         description="Adds retrieved memory or context to the scratchpad for later reference.",
-#         parameters={"context": "The context or memory to add."},
-#         func=scratchpad_tool.add_scratchpad_retrieved_context
-#     )
-# )
-
-# registry.register(
-#     Tool(
-#         name="delete_working_memory",
-#         description="Deletes a piece of working memory by its ID.",
-#         parameters={"memory_id": "The ID of the memory to delete."},
-#         func=working_memory_tool.delete_working_memory
-#     )
-# )

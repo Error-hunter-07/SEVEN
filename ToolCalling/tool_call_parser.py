@@ -1,5 +1,5 @@
 """
-ToolCalling/parser.py
+ToolCalling/tool_call_parser.py
 
 Parses tool-call JSON from the LLM's text output using regex tag matching.
 The canonical format is <tool_call>{"tool": ..., "arguments": {...}}</tool_call>,

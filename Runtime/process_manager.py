@@ -178,7 +178,7 @@ class ProcessManager:
             # NOTE: this changes prompt rendering for BOTH roles (main
             # and background), since command-building is shared. Watch
             # the main role's tool-calling behavior after this change —
-            # ToolCalling/parser.py's custom tag-based parsing doesn't
+            # ToolCalling/tool_call_parser.py's custom tag-based parsing doesn't
             # depend on llama-server's native template features, so it
             # should be unaffected, but verify against your actual model
             # rather than assuming.

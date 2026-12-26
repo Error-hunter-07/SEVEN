@@ -22,7 +22,7 @@ import os
 import sys
 import uuid
 
-from ToolCalling.register import registry
+from ToolCalling.tool_catalog import registry
 
 if __package__ is None or __package__ == "":
     sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -38,7 +38,7 @@ import requests
 import PromptBuilder.prompt_builder as prompt_builder
 from PromptBuilder.token_manager import prepare_request
 import Runtime.process_manager as process_manager_module
-import ToolCalling.executor as tool_executor
+import ToolCalling.tool_executor as tool_executor
 
 from Database.chroma_db import wait_for_chroma
 from GlobalHelpers.logger import configure_logging, get_logger

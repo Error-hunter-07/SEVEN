@@ -85,7 +85,7 @@ def add_scratchpad_memory_update_flat(memory_type, key=None, value=None,
                                        priority=None, relevance=None,
                                        source=None, tags=None,
                                        memory_id=None, update=False):
-    from ToolCalling.results import failure
+    from ToolCalling.tool_result import failure
     if memory_type != "working_memory" or not isinstance(update, bool):
         raise ValueError("Expected working_memory and a boolean update flag.")
     tags = tags.split(",") if isinstance(tags, str) else tags

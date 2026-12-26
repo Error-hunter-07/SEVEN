@@ -5,7 +5,7 @@ import uuid
 
 
 def test_mixed_tool_calls_execute_once(monkeypatch):
-    from ToolCalling import executor
+    from ToolCalling import tool_executor as executor
 
     calls = []
     monkeypatch.setattr(executor, "_run_call",
@@ -19,7 +19,7 @@ def test_mixed_tool_calls_execute_once(monkeypatch):
 
 
 def test_invalid_native_does_not_block_valid_tag(monkeypatch):
-    from ToolCalling import executor
+    from ToolCalling import tool_executor as executor
 
     calls = []
     monkeypatch.setattr(executor, "_run_call",

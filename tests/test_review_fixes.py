@@ -93,8 +93,8 @@ def test_history_trimming_keeps_complete_user_turns(monkeypatch):
 
 def test_tool_type_error_does_not_retry_callable(monkeypatch):
     _disable_tiktoken_download(monkeypatch)
-    from ToolCalling import executor
-    from Tools.tool import Tool
+    from ToolCalling import tool_executor as executor
+    from ToolCalling.tool_definition import Tool
 
     calls = []
 
@@ -116,7 +116,7 @@ def test_tool_type_error_does_not_retry_callable(monkeypatch):
 
 def test_malformed_native_tool_arguments_are_not_run(monkeypatch):
     _disable_tiktoken_download(monkeypatch)
-    from ToolCalling import executor
+    from ToolCalling import tool_executor as executor
 
     calls = []
     monkeypatch.setattr(executor.registry, "get_tool", lambda name: SimpleNamespace(
