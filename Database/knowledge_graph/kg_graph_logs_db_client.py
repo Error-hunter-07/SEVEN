@@ -5,7 +5,7 @@ import json
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.knowledge_graph.kg_constants import _now, _new_id
+from Database.knowledge_graph.kg_constants import utc_now, generate_id
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -100,8 +100,8 @@ def log_graph_operation(
         )
 
     conn   = local_db.get_connection()
-    new_id = _new_id()
-    now    = _now()
+    new_id = generate_id()
+    now    = utc_now()
 
     try:
         conn.execute(

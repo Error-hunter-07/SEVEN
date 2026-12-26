@@ -38,7 +38,6 @@ from Database.knowledge_graph.kg_edges_db_client import (          # noqa: F401
     deactivate_edge,
     reactivate_edge,
     delete_edge,
-    RELATION_TYPES,
 )
 
 # Memory-node links + graph log

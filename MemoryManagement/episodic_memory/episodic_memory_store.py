@@ -333,21 +333,9 @@ def get_episodes_by_decay_count(decay_count: int, older_than_epoch: float, limit
 
 
 def delete_episodes(ids: list[str]) -> bool:
-    """Hard delete — only ever called by the decay lifecycle immediately
-    after the rows named in `ids` have been successfully merged into a
-    new summary row."""
+    """Explicit hard delete. Consolidation uses archival instead."""
     db = _get_db()
-    if db is None:
-        return False
-    if not ids:
-        return True
-    if hasattr(db, "delete_many"):
-        return db.delete_many(ids)
-    # Fallback for a backend without batch delete
-    ok = True
-    for episode_id in ids:
-        ok = db.delete(episode_id) and ok
-    return ok
+    return db is not None and (not ids or db.delete_many(ids))
 
 
 def mark_recalled(episode_id: str) -> None:

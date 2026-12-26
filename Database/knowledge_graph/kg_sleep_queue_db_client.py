@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.knowledge_graph.kg_constants import _now
+from Database.knowledge_graph.kg_constants import utc_now
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -93,7 +93,7 @@ def enqueue_session(
         return False
 
     conn = local_db.get_connection()
-    now = _now()
+    now = utc_now()
     try:
         conn.execute(
             """
@@ -195,7 +195,7 @@ def mark_processed(session_id: str) -> bool:
         return False
 
     conn = local_db.get_connection()
-    now = _now()
+    now = utc_now()
     try:
         cur = conn.execute(
             "UPDATE kg_sleep_queue SET processed_at = ? WHERE session_id = ?",

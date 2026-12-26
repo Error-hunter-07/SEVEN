@@ -3,11 +3,10 @@ from __future__ import annotations
 from KnowledgeGraph.keyword_extractor import extract_keywords
 
 
-from typing import Optional
 
 import Database.local_db as local_db
-from Database.knowledge_graph.kg_constants import STOPWORDS, _now, _new_id
-from Database.knowledge_graph.kg_nodes_db_client import get_node_by_id, _row_to_node
+from Database.knowledge_graph.kg_constants import STOPWORDS, utc_now, generate_id
+from .node_mapper import node_from_row
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -58,8 +57,8 @@ def add_keyword(node_id: str, keyword: str) -> bool:
         return False
 
     conn   = local_db.get_connection()
-    new_id = _new_id()
-    now    = _now()
+    new_id = generate_id()
+    now    = utc_now()
 
     try:
         cur = conn.execute(
@@ -124,7 +123,7 @@ def get_nodes_by_keyword(
             """,
             (normalised, int(limit)),
         ).fetchall()
-        return [_row_to_node(r) for r in rows]
+        return [node_from_row(r) for r in rows]
     except Exception as e:
         log.error(
             "get_nodes_by_keyword(%r) error: %s", keyword, e, exc_info=True

@@ -2,47 +2,15 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.knowledge_graph.kg_constants import NODE_TYPES, _now, _new_id, RELATION_TYPES
+from Database.knowledge_graph.kg_constants import NODE_TYPES, utc_now, generate_id, RELATION_TYPES
+from .kg_node_keywords_db_client import index_node_keywords
+from .node_mapper import node_from_row
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
-
-def _row_to_node(row) -> dict:
-    """
-    Convert a sqlite3.Row from kg_nodes into a plain dict.
-
-    Always decodes the JSON `attributes` column so callers never need to
-    call json.loads themselves. Falls back to {} on malformed JSON rather
-    than raising — a corrupt attributes field should not make the whole
-    node unreadable.
-    """
-    try:
-        attributes = json.loads(row["attributes"]) if row["attributes"] else {}
-    except (json.JSONDecodeError, TypeError):
-        log.warning(
-            "_row_to_node: failed to decode attributes for node id=%s — defaulting to {}.",
-            row["id"],
-        )
-        attributes = {}
-
-    return {
-        "id":              row["id"],
-        "name":            row["name"],
-        "type":            row["type"],
-        "heading":         row["heading"],
-        "attributes":      attributes,
-        "importance":      row["importance"],
-        "confidence":      row["confidence"],
-        "access_count":    row["access_count"],
-        "traversal_count": row["traversal_count"],
-        "created_at":      row["created_at"],
-        "updated_at":      row["updated_at"],
-    }
-
 
 def insert_node(
     name:       str,
@@ -87,8 +55,8 @@ def insert_node(
     conn   = local_db.get_connection()
     # A sleep plan can supply the ID used in its isolated preview. Reusing
     # that ID lets proposed edges refer to the same node during the commit.
-    new_id = node_id or _new_id()
-    now    = _now()
+    new_id = node_id or generate_id()
+    now    = utc_now()
 
     try:
         conn.execute(
@@ -113,12 +81,6 @@ def insert_node(
         )
         conn.commit()
         log.info("insert_node: created [%s] name=%r type=%s.", new_id[:8], name, type)
-        # Build the keyword index for this node immediately after insert.
-        # Done after commit so the node row exists when keyword FK fires.
-        # Imported lazily here to avoid a circular import with kg_node_aliases_db_client.
-        from Database.knowledge_graph.kg_node_keywords_db_client import index_node_keywords  # noqa: PLC0415
-        ## noqa: PLC0415 is also a linting suppression, but this one is specifically associated with Pylint.
-        #it supresses the warning about importing inside a function, which is usually discouraged but necessary here to avoid circular dependencies.
         index_node_keywords(new_id, name, heading or "")
         return new_id
 
@@ -174,7 +136,7 @@ def get_node_by_id(node_id: str) -> Optional[dict]:
         if row is None:
             return None
 
-        return _row_to_node(row)
+        return node_from_row(row)
 
     except Exception as e:
         log.error("get_node_by_id(%s) error: %s", node_id, e, exc_info=True)
@@ -215,7 +177,7 @@ def get_node_by_name(name: str) -> Optional[dict]:
         if row is None:
             return None
 
-        return _row_to_node(row)
+        return node_from_row(row)
 
     except Exception as e:
         log.error("get_node_by_name(%r) error: %s", name, e, exc_info=True)
@@ -281,7 +243,7 @@ def get_nodes_by_type(
             (node_type, int(limit)),
         ).fetchall()
 
-        return [_row_to_node(r) for r in rows]
+        return [node_from_row(r) for r in rows]
 
     except Exception as e:
         log.error("get_nodes_by_type(%r) error: %s", node_type, e, exc_info=True)
@@ -364,7 +326,7 @@ def update_node(
         return False
 
     fields.append("updated_at = ?")
-    values.append(_now())
+    values.append(utc_now())
     values.append(node_id)
 
     try:
@@ -385,7 +347,6 @@ def update_node(
         if name is not None or heading is not None:
             node = get_node_by_id(node_id)
             if node:
-                from Database.knowledge_graph.kg_node_keywords_db_client import index_node_keywords  # noqa: PLC0415
                 index_node_keywords(node_id, node["name"], node["heading"])
         return True
 
@@ -477,7 +438,7 @@ def increment_access_count(node_id: str) -> bool:
                 updated_at     = ?
             WHERE id = ?
             """,
-            (_now(), node_id),
+            (utc_now(), node_id),
         )
         conn.commit()
         return cur.rowcount == 1
@@ -509,7 +470,7 @@ def increment_traversal_count(node_id: str) -> bool:
                 updated_at      = ?
             WHERE id = ?
             """,
-            (_now(), node_id),
+            (utc_now(), node_id),
         )
         conn.commit()
         return cur.rowcount == 1
@@ -554,7 +515,7 @@ def search_nodes_by_name_prefix(
             (prefix.strip().replace("%", r"\%").replace("_", r"\_") + "%", int(limit)),
         ).fetchall()
 
-        return [_row_to_node(r) for r in rows]
+        return [node_from_row(r) for r in rows]
 
     except Exception as e:
         log.error("search_nodes_by_name_prefix(%r) error: %s", prefix, e, exc_info=True)

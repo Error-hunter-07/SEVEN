@@ -12,7 +12,7 @@ import json
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.knowledge_graph.kg_constants import RELATION_TYPES, _now, _new_id
+from Database.knowledge_graph.kg_constants import RELATION_TYPES, utc_now, generate_id
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -116,8 +116,8 @@ def insert_edge(
         return None
 
     conn   = local_db.get_connection()
-    new_id = _new_id()
-    now    = _now()
+    new_id = generate_id()
+    now    = utc_now()
 
     try:
         conn.execute(
@@ -337,7 +337,7 @@ def update_edge_confidence(
 
     conn   = local_db.get_connection()
     fields = ["confidence = ?", "updated_at = ?"]
-    values = [float(max(0.0, min(1.0, confidence))), _now()]
+    values = [float(max(0.0, min(1.0, confidence))), utc_now()]
 
     if weight is not None:
         fields.insert(1, "weight = ?")
@@ -399,7 +399,7 @@ def add_evidence_to_edge(edge_id: str, memory_id: str) -> bool:
     try:
         cur = conn.execute(
             "UPDATE kg_edges SET evidence_memory_ids = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(updated), _now(), edge_id),
+            (json.dumps(updated), utc_now(), edge_id),
         )
         conn.commit()
         return cur.rowcount == 1
@@ -434,7 +434,7 @@ def deactivate_edge(edge_id: str) -> bool:
     try:
         cur = conn.execute(
             "UPDATE kg_edges SET active = 0, updated_at = ? WHERE id = ? AND active = 1",
-            (_now(), edge_id),
+            (utc_now(), edge_id),
         )
         if cur.rowcount == 0:
             log.warning(
@@ -469,7 +469,7 @@ def reactivate_edge(edge_id: str) -> bool:
     try:
         cur = conn.execute(
             "UPDATE kg_edges SET active = 1, updated_at = ? WHERE id = ? AND active = 0",
-            (_now(), edge_id),
+            (utc_now(), edge_id),
         )
         if cur.rowcount == 0:
             log.warning(

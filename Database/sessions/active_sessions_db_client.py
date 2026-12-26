@@ -93,32 +93,15 @@ def record_completed_turn(session_id, turn=None):
 
 
 def append_chunk_summary(session_id, summary_text):
-    """Appends one rolling chunk summary. Read-modify-write under one
-    connection — fine at this write frequency (once every 5 turns, not
-    every turn)."""
+    """Append a legacy summary without turn coverage."""
     if not summary_text or not summary_text.strip():
         return False
-    conn = local_db.get_connection()
     try:
-        cur = conn.execute(
-            "SELECT chunk_summaries FROM active_sessions WHERE session_id = ?",
-            (session_id,),
-        )
-        row = cur.fetchone()
-        if row is None:
-            log.warning("append_chunk_summary: no active_sessions row for %s.", session_id)
-            return False
-        existing = json.loads(row["chunk_summaries"]) if row["chunk_summaries"] else []
-        existing.append(summary_text.strip())
-        conn.execute(
-            "UPDATE active_sessions SET chunk_summaries = ? WHERE session_id = ?",
-            (json.dumps(existing), session_id),
-        )
-        conn.commit()
+        with local_db.atomic_transaction():
+            append_chunk_range(session_id, summary_text.strip(), 0, 0)
         return True
-    except Exception as e:
-        log.error("append_chunk_summary error: %s", e, exc_info=True)
-        conn.rollback()
+    except Exception:
+        log.exception("Could not append session summary")
         return False
 
 

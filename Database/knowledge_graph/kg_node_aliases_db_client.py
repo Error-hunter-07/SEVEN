@@ -4,8 +4,9 @@ from __future__ import annotations
 from typing import Optional
 
 import Database.local_db as local_db
-from Database.knowledge_graph.kg_constants import _now, _new_id
-from Database.knowledge_graph.kg_nodes_db_client import get_node_by_id, _row_to_node
+from Database.knowledge_graph.kg_constants import utc_now, generate_id
+from .kg_nodes_db_client import get_node_by_id
+from .node_mapper import node_from_row
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
@@ -32,8 +33,8 @@ def add_alias(node_id: str, alias: str) -> bool:
 
     normalised = alias.strip().lower()
     conn   = local_db.get_connection()
-    new_id = _new_id()
-    now    = _now()
+    new_id = generate_id()
+    now    = utc_now()
 
     try:
         cur = conn.execute(
@@ -139,7 +140,7 @@ def get_node_by_alias(alias: str) -> Optional[dict]:
         if row is None:
             return None
 
-        return _row_to_node(row)
+        return node_from_row(row)
 
     except Exception as e:
         log.error(

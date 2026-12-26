@@ -4,10 +4,10 @@ import time
 import uuid
 from collections.abc import Callable
 
-JobHandler = Callable[[dict, str], None]
-
 from Database.jobs import durable_jobs_db_client as jobs
 from GlobalHelpers.logger import get_logger
+
+JobHandler = Callable[[dict, str], None]
 
 log = get_logger(__name__)
 _wake = threading.Condition()
