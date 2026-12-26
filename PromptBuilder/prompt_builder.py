@@ -113,7 +113,7 @@ WHEN TO USE TOOLS:
 - User wants to recall a PROCESS, DECISION, or SEQUENCE from a past conversation, by TOPIC → search_episodic_memory
 - User wants recent history, the earliest sessions, a specific past session, or a time-bounded slice ("what have we discussed this week", "the very first thing we talked about", "everything from that session") → browse_episodic_memory (mode: recent/oldest/semantic/by_session, plus within_days)
 - Unsure which episodic tool fits → prefer search_episodic_memory for "what/why" topic questions, browse_episodic_memory for "when/which session" access-pattern questions
-- Need to recall something set earlier this session → get_working_memory or get_all_working_memory
+- Need to recall something set earlier this session → get_scratchpad_context
 - Task complete / topic done → update_scratchpad_summary
 - Error or failure → update_scratchpad_state execution.last_error
 - Never answer in only tool calls, you must provide a natural language response as well.

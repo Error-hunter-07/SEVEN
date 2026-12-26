@@ -168,6 +168,10 @@ def update_scratchpad_state(section, key, value):
     if section == "planning" and key in ("subtasks", "completed_subtasks"):
         value = _coerce_subtask_list(value)
 
+    # Reject invalid scalar values at the tool boundary before they poison
+    # subsequent prompt rendering. Collection fields are normalized above.
+    if section == "planning" and key in {"current_goal", "current_step", "next_action"} and not isinstance(value, str):
+        raise ValueError(f"{key} must be a string")
     scratchpad.scratchpad.state[section][key] = value
     scratchpad.scratchpad.add_tool_output(
         "update_scratchpad_state", f"Updated {section}.{key} = {value}"

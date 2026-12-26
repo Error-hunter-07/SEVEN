@@ -106,7 +106,11 @@ class AgentTurnService:
         if not active_sessions_db_client.record_completed_turn(self.session_id, (query, parsed_response)):
             log.error("Could not persist completed turn")
         if all(row["status"] == "succeeded" for row in executions.get_tool_executions(turn_id)):
-            extraction_worker.queue_turn(self.session_id, query, full_assistant_activity)
+            # Background scheduling must not hide an already generated answer.
+            try:
+                extraction_worker.queue_turn(self.session_id, query, full_assistant_activity)
+            except Exception:
+                log.exception("Could not enqueue semantic extraction for %s", self.session_id)
 
         self.pending_chunk.append((query, full_assistant_activity))
         try:

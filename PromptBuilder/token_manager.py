@@ -69,7 +69,7 @@ def prepare_request(messages, tools, memory_context, current_index, response_tok
 
     # Conversation turns are kept whole so a tool result cannot be separated
     # from the assistant call that produced it.
-    groups = _turn_groups(history, lambda m: m["role"] == "user" and
+    groups = _turn_groups(history, lambda m: m["role"] == "user" and not m.get("_kind") and
                           not (m.get("content") or "").startswith("Tool results:"))
     kept = []
     history_limit = HISTORY_AGENT_LIMIT if agent_mode else HISTORY_CHAT_LIMIT
@@ -97,7 +97,7 @@ def prepare_request(messages, tools, memory_context, current_index, response_tok
     # fit, shorten result bodies and then remove older complete agent batches.
     while size(assemble()) > limit:
         if agent and kept:
-            groups_kept = _turn_groups(kept, lambda m: m["role"] == "user" and
+            groups_kept = _turn_groups(kept, lambda m: m["role"] == "user" and not m.get("_kind") and
                                        not (m.get("content") or "").startswith("Tool results:"))
             kept = [m for group in groups_kept[1:] for m in group]
             continue
@@ -121,7 +121,7 @@ def prepare_request(messages, tools, memory_context, current_index, response_tok
             agent[:] = [m for batch in batches[1:] for m in batch]
             continue
         if kept:
-            groups_kept = _turn_groups(kept, lambda m: m["role"] == "user" and
+            groups_kept = _turn_groups(kept, lambda m: m["role"] == "user" and not m.get("_kind") and
                                        not (m.get("content") or "").startswith("Tool results:"))
             kept = [m for group in groups_kept[1:] for m in group]
             continue

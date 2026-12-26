@@ -19,23 +19,23 @@ from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
 
-# Tolerant tag matcher: the "canonical" format this app is built for is
-# <tool_call>{"tool": ..., "arguments": {...}}</tool_call>, but some local
-# models (depending on chat template / fine-tune) emit near-miss variants
-# using pipe-delimited special tokens instead, e.g. <|tool_call|> ... 
-# <tool_call|> — same intent, different wrapper. Matching both here means
-# the wrapper gets recognized and stripped either way; the JSON payload
-# inside still has to parse cleanly for the call to actually execute.
+# Only complete standalone envelopes can execute. Examples and prose must
+# remain inert even when they contain syntactically valid tool JSON.
 _TOOL_CALL_TAG = re.compile(
-    r"<\|?/?tool_call\|?>(.*?)<\|?/?tool_call\|?>",
-    re.DOTALL,
+    r"<(\|?tool_call\|?)>(.*?)</\1>", re.DOTALL
 )
 
 
 def parse_tool_calls(text):
     tool_calls = []
-
-    matches = _TOOL_CALL_TAG.findall(text)
+    matches = []
+    remaining = text.strip()
+    while remaining:
+        match = _TOOL_CALL_TAG.match(remaining)
+        if not match:
+            return []
+        matches.append(match.group(2))
+        remaining = remaining[match.end():].strip()
 
     for m in matches:
         payload = m.strip()

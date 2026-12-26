@@ -47,7 +47,7 @@ def get_trimmed_history() -> list[dict]:
     """
     system = [m for m in messages if m["role"] == "system"]
     conversation = [m for m in messages if m["role"] != "system"]
-    user_positions = [i for i, message in enumerate(conversation) if message["role"] == "user"]
+    user_positions = [i for i, message in enumerate(conversation) if message["role"] == "user" and not message.get("_kind")]
     if len(user_positions) > MAX_HISTORY_TURNS:
         conversation = conversation[user_positions[-MAX_HISTORY_TURNS]:]
     trimmed = conversation

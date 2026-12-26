@@ -98,7 +98,11 @@ def run_agent_loop(
                 final_text = "I couldn't determine a completed response for this task."
             assistant_message = {"role": "assistant", "content": final_text}
             history_messages.append(assistant_message)
-            notify(AgentProgress(tool_iterations, "complete", "Task finished"))
+            # A length stop or empty response cannot establish completion.
+            status = "partial" if response.get("finish_reason") == "length" else "complete"
+            if not text.strip():
+                status = "failed"
+            notify(AgentProgress(tool_iterations, status, "Response " + status))
             return AgentLoopResult(
                 final_text, history_messages, tool_iterations,
                 tool_names=executed_tool_names,
@@ -153,7 +157,9 @@ def run_agent_loop(
             result_context = "Tool results:\n" + "\n".join(
                 f"- {str(value)[:2000]}" for value in tag_results
             )
-            result_message = {"role": "user", "content": result_context}
+            # Keep the internal marker in persisted history so trimming counts
+            # actual user requests. The model adapter still receives a user role.
+            result_message = {"role": "user", "content": result_context, "_kind": "tool_result"}
             history_messages.append(result_message)
             working_messages.append(result_message)
 
