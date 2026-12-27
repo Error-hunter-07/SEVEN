@@ -29,17 +29,13 @@ fn beam(front: bool, phase: f32, intensity: f32) -> impl IntoElement {
                         window.paint_quad(fill(rect, rgba((color << 8) | opacity)).corner_radii(r));
                     }
                 };
-                let strength = (1. - t).powi(2);
-                light(5., 0xff7427, 0.032 * strength);
-                light(2.2, 0xffac51, 0.24 * strength);
-                light(0.55 + 0.65 * strength, 0xfff6cf, 0.95 * strength);
-                if i == 0 {
-                    for radius in (3..=12).rev() {
-                        light(radius as f32, 0xff9436, 0.09);
-                    }
-                    light(2.8, 0xffefac, 1.);
-                    light(1.9, 0xffffff, 1.);
-                }
+                // Feather both ends so the moving highlight has no hard circular cap.
+                let strength = (1. - t).powi(2) * (t * 18.).min(1.);
+                let shine = strength.powi(3);
+                light(8., 0xff7021, 0.018 * shine);
+                light(4., 0xff9436, 0.095 * strength);
+                light(2., 0xffc479, 0.33 * strength);
+                light(0.55 + 0.65 * strength, 0xfffbea, strength);
             }
         },
     )
