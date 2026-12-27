@@ -1,6 +1,6 @@
 use async_channel::Sender;
 use std::{
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead, BufReader, Write},
     path::Path,
     process::{Command, Stdio},
 };
@@ -12,18 +12,28 @@ pub enum State {
     Failed(&'static str),
 }
 
-pub fn start() -> async_channel::Receiver<State> {
+pub struct Session {
+    pub send: Sender<String>,
+    pub replies: async_channel::Receiver<String>,
+}
+pub fn start() -> (async_channel::Receiver<State>, Session) {
+    let (send, requests) = async_channel::bounded(1);
+    let (answers, replies) = async_channel::unbounded();
     let (tx, rx) = async_channel::unbounded();
     std::thread::spawn(move || {
-        if let Err(error) = supervise(&tx) {
+        if let Err(error) = supervise(&tx, requests, answers) {
             eprintln!("SEVEN startup: {error}");
             let _ = tx.send_blocking(State::Failed("Check Python and your .venv setup."));
         }
     });
-    rx
+    (rx, Session { send, replies })
 }
 
-fn supervise(tx: &Sender<State>) -> io::Result<()> {
+fn supervise(
+    tx: &Sender<State>,
+    requests: async_channel::Receiver<String>,
+    answers: Sender<String>,
+) -> io::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let python = if cfg!(windows) {
         ".venv/Scripts/python.exe"
@@ -43,18 +53,29 @@ fn supervise(tx: &Sender<State>) -> io::Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    // Child::wait closes stdin. Retain our write end for the lifetime of the UI.
-    let _session = child.stdin.take();
+    let mut input = child.stdin.take().unwrap();
+    std::thread::spawn(move || {
+        while let Ok(query) = requests.recv_blocking() {
+            if writeln!(input, "{}", serde_json::to_string(&query).unwrap()).is_err() {
+                break;
+            }
+        }
+    });
     let mut ready = false;
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
-        if line?.trim() == "SEVEN_READY" && !ready {
+        let line = line?;
+        if !ready && line == "SEVEN_READY" {
             ready = true;
             if tx.send_blocking(State::Ready).is_err() {
-                return Ok(());
+                break;
+            }
+        } else if ready && let Ok(text) = serde_json::from_str::<String>(&line) {
+            if answers.send_blocking(text).is_err() {
+                break;
             }
         }
     }
-    drop(_session);
+    drop(answers);
     let status = child.wait()?;
     eprintln!("SEVEN runtime exited: {status}");
     let message = if ready {

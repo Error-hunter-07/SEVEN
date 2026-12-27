@@ -3,6 +3,7 @@ use gpui_kit::{prelude::*, *};
 use std::time::Instant;
 
 pub struct Splash {
+    session: Option<backend::Session>,
     state: State,
     animate: bool,
     start: Instant,
@@ -11,7 +12,7 @@ pub struct Splash {
 
 impl Splash {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let events = backend::start();
+        let (events, session) = backend::start();
         cx.spawn(async move |view, cx| {
             while let Ok(state) = events.recv().await {
                 if view
@@ -28,6 +29,7 @@ impl Splash {
         })
         .detach();
         Self {
+            session: Some(session),
             state: State::Starting,
             animate: motion_enabled(),
             start: Instant::now(),
@@ -55,7 +57,7 @@ fn motion_enabled() -> bool {
 }
 
 impl Render for Splash {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut phase = self.start.elapsed().as_secs_f32() / 1.85;
         let mut reveal = 1.;
         if self.animate && self.state == State::Starting {
@@ -73,6 +75,21 @@ impl Render for Splash {
         if reveal < 1. {
             window.request_animation_frame();
         }
+        if reveal >= 1.
+            && self.state == State::Ready
+            && let Some(session) = self.session.take()
+        {
+            window
+                .spawn(cx, async move |cx| {
+                    let Ok(task) = cx.update(|_, cx| crate::chat::open(session, cx)) else {
+                        return;
+                    };
+                    if task.await {
+                        let _ = cx.update(|window, _| window.remove_window());
+                    }
+                })
+                .detach();
+        }
         let mark = crate::orbit::mark(phase, reveal);
         let label = match self.state {
             State::Starting => div()
@@ -83,7 +100,7 @@ impl Render for Splash {
             State::Ready => div()
                 .text_size(px(19.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Welcome to SEVEN"),
+                .child("SEVEN"),
             State::Failed(reason) => div()
                 .flex()
                 .flex_col()

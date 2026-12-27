@@ -35,24 +35,35 @@ sequenceDiagram
     A-->>P: Yield live turn service
     P-->>S: SEVEN_READY line
     S-->>W: Ready via async channel
-    W->>W: Replace animation with welcome
+    W->>W: Open chat and close splash
+    loop One turn at a time
+        W->>S: Enter or Send
+        S->>P: JSON string on stdin
+        P->>A: ask_result in the same session
+        A-->>P: TurnResult
+        P-->>S: JSON reply line
+        S-->>W: Append reply and enable Send
+    end
     W-->>S: Exit after last window closes
     S-->>P: stdin EOF
     P->>A: Exit context and flush session
     A->>A: Stop workers and servers, release ownership
 ```
 
-- **Desktop/src/main.rs** configures the single centered native window.
+- **Desktop/src/main.rs** configures the centered splash and last-window exit.
 - **Desktop/src/splash.rs** owns presentation. The 263 × 308 window keeps the seven fixed.
   A glowing trail crosses in front and behind it until readiness, then
   fades into the original orbit and dot. Windows animation preferences are
-  read at launch. The welcome screen ends this milestone. No chat input yet.
+  read at launch. After the orbit settles, the desktop opens a resizable chat window.
+- **Desktop/src/chat.rs** keeps the current transcript in memory and allows
+  one pending request. Replies appear as plain text when each turn finishes.
 - **Desktop/src/backend.rs** handles blocking process I/O outside GPUI.
-  A private pipe carries one ASCII readiness line. Unknown lines are ignored.
+  A readiness line precedes newline-delimited JSON strings in private pipes.
+  The writer and reader run independently so inference cannot block typing.
   No network listener, polling timer or duplicate model client is needed.
-- **Runtime/desktop.py** reserves stdout for readiness and routes library
+- **Runtime/desktop.py** reserves stdout for readiness and replies and routes library
   output away from it. The service stays live while stdin remains open.
-  The desktop sends no user commands. Closing during startup allows Python
+  Messages go to the agent, including its tool policies. Closing during startup allows Python
   to finish initialization before observing EOF and running cleanup.
 - **Runtime/application.py** retains exclusive data ownership. CLI sessions
   may run with degraded vector storage. Desktop startup requires both
@@ -69,7 +80,7 @@ the cause. A hung backend can keep the splash visible until closed.
 Run `python -m pytest -q -p no:cacheprovider` from the root. For a manual
 smoke test set SEVEN_DATA_DIR and DEFAULT_PERSIST_DIR to separate fresh
 temporary directories. Check that only the beam moves, the welcome screen
-appears after initialization, and closing releases both model servers.
+appears after initialization, Enter and Send each get a reply, and closing releases both model servers.
 Repeat with an unavailable model and verify that Welcome never appears.
 
 ## Design references
