@@ -7,8 +7,12 @@ Set `SEVEN_DISPLAY_NAME` to override the greeting's default Windows profile fold
 ## Controls
 
 - Enter sends one message. Shift + Enter inserts a newline. Type the next draft while waiting.
-- Float shrinks the same window and requests Windows topmost and blurred backdrop effects.
-  Expand restores its previous size. Windows composition and transparency settings affect the result.
+- Float turns the same window into a 360 × 60 prompt bar. Drag the logo to move it.
+  The down chevron opens a 360 × 324 panel with Memory, Tools, Activity and the latest
+  response. Sending also opens the panel. Escape dismisses a menu first, then collapses
+  the panel. The diagonal arrow or Full chat restores the main conversation and draft.
+  On Windows the bar stays on top and requests a blurred backdrop. Windows composition
+  and transparency settings affect its appearance. Dimensions are in logical pixels.
 - Memory and Tools list registered capabilities. Ask in chat to use them.
 - Click a receipt to see individual attempts. A blocked attempt can precede a successful one.
   The green memory panel requires a completed journal entry and current vector record.

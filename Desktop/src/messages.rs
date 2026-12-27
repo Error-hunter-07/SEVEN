@@ -152,29 +152,38 @@ impl Message {
                 }
                 row = row.child(card);
             }
-            row = row.child(
-                TextView::markdown(("answer", i), text.clone())
-                    .selectable(true)
-                    .image_source(|_| ImageSource::from(String::from("blocked-inline-image")))
-                    .on_link_click(|url, _, _, cx| {
-                        if url.starts_with("https://") || url.starts_with("http://") {
-                            cx.open_url(url);
-                        }
-                    })
-                    .code_block_actions(|block, _, _| {
-                        div()
-                            .flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(MUTED))
-                                    .child(block.lang().unwrap_or_default()),
-                            )
-                            .child(copy("copy-code", block.code()))
-                    }),
-            );
+            // A standalone number followed by a period is an empty Markdown
+            // list marker. Keep short plain answers verbatim in both views.
+            if text.len() < 160
+                && !text.contains(['\n', '*', '_', '`', '#', '[', '>', '|', '~', '<'])
+                && !text.contains("://")
+            {
+                row = row.child(Label::new(text.clone()).selectable(true));
+            } else {
+                row = row.child(
+                    TextView::markdown(("answer", i), text.clone())
+                        .selectable(true)
+                        .image_source(|_| ImageSource::from(String::from("blocked-inline-image")))
+                        .on_link_click(|url, _, _, cx| {
+                            if url.starts_with("https://") || url.starts_with("http://") {
+                                cx.open_url(url);
+                            }
+                        })
+                        .code_block_actions(|block, _, _| {
+                            div()
+                                .flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(MUTED))
+                                        .child(block.lang().unwrap_or_default()),
+                                )
+                                .child(copy("copy-code", block.code()))
+                        }),
+                );
+            }
             for m in memories {
                 let previous = field(m, "previous");
                 let label = if previous.is_empty() {

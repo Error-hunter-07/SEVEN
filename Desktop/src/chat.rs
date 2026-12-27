@@ -1,3 +1,5 @@
+mod quick;
+use crate::companion::Companion;
 use crate::{backend::Session, controls::*, messages::*};
 use gpui_kit::{
     component::input::{InputEvent, Textarea, TextareaState},
@@ -14,7 +16,8 @@ pub fn open(session: Session, cx: &mut App) -> impl Future<Output = bool> + use<
             size(px(920.), px(680.)),
             cx,
         ))),
-        window_min_size: Some(size(px(360.), px(360.))),
+        // GPUI includes the Windows frame inset even while the caption is hidden.
+        window_min_size: Some(size(px(338.), px(20.))),
         titlebar: Some(TitlebarOptions {
             title: Some("SEVEN".into()),
             ..Default::default()
@@ -42,8 +45,8 @@ pub struct Chat {
     panel: &'static str,
     busy: bool,
     note: String,
-    compact: bool,
-    normal: Size<Pixels>,
+    companion: Companion,
+    quick_scroll: ScrollHandle,
     animate: bool,
 }
 
@@ -116,8 +119,8 @@ impl Chat {
             panel: "",
             note: String::new(),
             busy: false,
-            compact: false,
-            normal: window.bounds().size,
+            companion: Companion::default(),
+            quick_scroll: ScrollHandle::new(),
             animate: crate::splash::motion_enabled(),
         }
     }
@@ -180,6 +183,9 @@ impl Chat {
             input.focus(window, cx);
         });
         self.scroll.scroll_to_bottom();
+        if self.companion.floating {
+            self.mode(true, true, window, cx);
+        }
         cx.notify();
     }
     fn toggle(&mut self, name: &'static str, cx: &mut Context<Self>) {
@@ -205,7 +211,7 @@ impl Chat {
         let mut body = div()
             .id("panel-body")
             .overflow_y_scroll()
-            .max_h(px(235.))
+            .max_h(px(if self.companion.floating { 196. } else { 235. }))
             .flex()
             .flex_col()
             .gap_2()
@@ -306,9 +312,10 @@ impl Chat {
 }
 impl Render for Chat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let small = self.compact
-            || window.bounds().size.width < px(600.)
-            || window.bounds().size.height < px(520.);
+        if self.companion.floating {
+            return self.quick(window, cx).into_any_element();
+        }
+        let small = window.bounds().size.width < px(600.) || window.bounds().size.height < px(520.);
         let empty = self.messages.is_empty();
         let active = !self.pending
             && !self.offline
@@ -344,16 +351,10 @@ impl Render for Chat {
                     .child(if self.offline { "Offline" } else { "Local" }),
             )
             .child(
-                chip("float", if self.compact { "Expand" } else { "Float" }).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        if !this.compact {
-                            this.normal = window.bounds().size;
-                        }
-                        this.compact = !this.compact;
-                        floating(window, this.compact, this.normal);
-                        cx.notify();
-                    },
-                )),
+                chip("float", "Float").on_click(cx.listener(|this, _, window, cx| {
+                    this.mode(true, false, window, cx);
+                    cx.notify();
+                })),
             )
             .child(
                 chip("activity", if working { "◌" } else { "•••" })
@@ -485,10 +486,11 @@ impl Render for Chat {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgba(if self.compact { 0x141519bf } else { 0x141519ff }))
+            .bg(rgb(0x141519))
             .text_color(rgb(0xf5f5f6))
             .child(header)
             .child(content)
             .when(!self.panel.is_empty(), |d| d.child(self.panel(cx)))
+            .into_any_element()
     }
 }

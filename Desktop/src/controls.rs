@@ -40,35 +40,6 @@ pub fn copy(id: impl Into<ElementId>, text: SharedString) -> Stateful<Div> {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()))
     })
 }
-pub fn floating(window: &mut Window, on: bool, normal: Size<Pixels>) {
-    window.set_background_appearance(if on {
-        WindowBackgroundAppearance::Blurred
-    } else {
-        WindowBackgroundAppearance::Opaque
-    });
-    window.resize(if on { size(px(440.), px(460.)) } else { normal });
-    #[cfg(windows)]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        if let Ok(handle) = HasWindowHandle::window_handle(window)
-            && let RawWindowHandle::Win32(hwnd) = handle.as_raw()
-        {
-            // GPUI owns this live HWND. Only change its z-order.
-            unsafe {
-                SetWindowPos(
-                    hwnd.hwnd.get() as _,
-                    if on { HWND_TOPMOST } else { HWND_NOTOPMOST },
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
-        }
-    }
-}
 pub fn progress(event: &Value, start: Instant, window: &Window, animate: bool) -> impl IntoElement {
     let stage = field(event, "stage");
     let tools = items_of(&event["tools"]);

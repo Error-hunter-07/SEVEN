@@ -12,7 +12,7 @@ async-channel = "2"
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging","Win32_Graphics_Gdi"] }
 
 [profile.dev]
 debug = 0

@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod chat;
+mod companion;
 mod controls;
 mod messages;
 
