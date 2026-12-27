@@ -43,8 +43,9 @@ sequenceDiagram
 ```
 
 - **Desktop/src/main.rs** configures the single centered native window.
-- **Desktop/src/splash.rs** owns presentation. Only the transparent Return
-  mark rotates. The caption stays fixed. Windows animation preferences are
+- **Desktop/src/splash.rs** owns presentation. The 263 × 308 window keeps the seven fixed.
+  A glowing trail crosses in front and behind it until readiness, then
+  fades into the original orbit and dot. Windows animation preferences are
   read at launch. The welcome screen ends this milestone. No chat input yet.
 - **Desktop/src/backend.rs** handles blocking process I/O outside GPUI.
   A private pipe carries one ASCII readiness line. Unknown lines are ignored.
@@ -67,7 +68,7 @@ the cause. A hung backend can keep the splash visible until closed.
 
 Run `python -m pytest -q -p no:cacheprovider` from the root. For a manual
 smoke test set SEVEN_DATA_DIR and DEFAULT_PERSIST_DIR to separate fresh
-temporary directories. Check that only the icon moves, the welcome screen
+temporary directories. Check that only the beam moves, the welcome screen
 appears after initialization, and closing releases both model servers.
 Repeat with an unavailable model and verify that Welcome never appears.
 

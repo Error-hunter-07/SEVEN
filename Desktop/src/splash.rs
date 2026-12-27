@@ -1,10 +1,12 @@
 use crate::backend::{self, State};
 use gpui_kit::{prelude::*, *};
-use std::time::Duration;
+use std::time::Instant;
 
 pub struct Splash {
     state: State,
     animate: bool,
+    start: Instant,
+    ready: Option<Instant>,
 }
 
 impl Splash {
@@ -15,6 +17,7 @@ impl Splash {
                 if view
                     .update(cx, |view, cx| {
                         view.state = state;
+                        view.ready = (state == State::Ready).then(Instant::now);
                         cx.notify();
                     })
                     .is_err()
@@ -27,6 +30,8 @@ impl Splash {
         Self {
             state: State::Starting,
             animate: motion_enabled(),
+            start: Instant::now(),
+            ready: None,
         }
     }
 }
@@ -50,28 +55,33 @@ fn motion_enabled() -> bool {
 }
 
 impl Render for Splash {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let mut mark = svg()
-            .data(include_bytes!("../assets/return.svg"))
-            .size(px(144.))
-            .text_color(rgb(0xff6028));
-        if self.state == State::Starting && self.animate {
-            mark = mark.with_timed_transformation(
-                TimedTransformation::rotation(
-                    Duration::from_millis(1460),
-                    Transformation::default(),
-                )
-                .with_rotation_easing(Easing::EaseInOut),
-            );
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mut phase = self.start.elapsed().as_secs_f32() / 1.85;
+        let mut reveal = 1.;
+        if self.animate && self.state == State::Starting {
+            reveal = 0.;
+        } else if self.animate
+            && let Some(ready) = self.ready
+        {
+            // Finish the current pass at the signature dot and reveal the ring.
+            let from = ready.duration_since(self.start).as_secs_f32() / 1.85;
+            let distance = (0.965 - from).rem_euclid(1.);
+            let t = (ready.elapsed().as_secs_f32() / (0.24 + distance * 0.52)).min(1.);
+            phase = from + distance * (1. - (1. - t).powi(2));
+            reveal = ((t - 0.45) / 0.55).clamp(0., 1.);
         }
+        if reveal < 1. {
+            window.request_animation_frame();
+        }
+        let mark = crate::orbit::mark(phase, reveal);
         let label = match self.state {
             State::Starting => div()
                 .italic()
-                .text_size(px(15.))
+                .text_size(px(13.))
                 .text_color(rgb(0xc9cbd0))
                 .child("STARTING…"),
             State::Ready => div()
-                .text_size(px(24.))
+                .text_size(px(19.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Welcome to SEVEN"),
             State::Failed(reason) => div()
@@ -79,7 +89,7 @@ impl Render for Splash {
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .child("SEVEN couldn’t start or stay connected")
+                .child("SEVEN is offline")
                 .child(
                     div()
                         .text_size(px(13.))
@@ -96,7 +106,7 @@ impl Render for Splash {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_5()
+            .gap_1()
             .child(
                 div()
                     .absolute()

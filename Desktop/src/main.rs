@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod backend;
+mod orbit;
 mod splash;
 
 use gpui_kit::*;
@@ -17,7 +18,7 @@ fn main() {
                 }
             })
             .detach();
-            let bounds = Bounds::centered(None, size(px(376.), px(440.)), cx);
+            let bounds = Bounds::centered(None, size(px(263.), px(308.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
