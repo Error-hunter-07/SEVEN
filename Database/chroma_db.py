@@ -12,10 +12,7 @@ Startup is gated by a threading.Event (_chroma_ready) so the first query
 blocks until init completes. Init runs on a daemon thread to avoid blocking
 the main thread during the ~10s model load on first run.
 
-First-run handling: if the embedding model is not yet cached locally,
-the offline load will fail. _make_chroma_client() catches this, temporarily
-lifts HF_HUB_OFFLINE, downloads the model, then re-enables offline mode
-so all subsequent startups are instant.
+The first download requires explicit opt-in via SEVEN_ALLOW_MODEL_DOWNLOAD.
 """
 
 import os
@@ -40,6 +37,9 @@ def _make_chroma_client(collection_name: str) -> ChromaClient:
     model = settings.default_embedding_model
     allow_download = os.getenv("SEVEN_ALLOW_MODEL_DOWNLOAD", "0") == "1"
     if not os.path.isdir(model):
+        # Older SEVEN configurations used SentenceTransformer's short name.
+        if model == "all-MiniLM-L6-v2":
+            model = "sentence-transformers/all-MiniLM-L6-v2"
         # Resolve the cache explicitly before importing the embedding model.
         # This keeps model downloads opt-in and avoids process-wide settings.
         cache = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".cache", "st")
