@@ -1,17 +1,20 @@
-use crate::backend::Session;
+use crate::{backend::Session, controls::*, messages::*};
 use gpui_kit::{
-    component::input::{Input, InputEvent, InputState},
+    component::input::{InputEvent, Textarea, TextareaState},
     prelude::*,
     *,
 };
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 pub fn open(session: Session, cx: &mut App) -> impl Future<Output = bool> + use<> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(820.), px(620.)),
+            size(px(920.), px(680.)),
             cx,
         ))),
+        window_min_size: Some(size(px(360.), px(360.))),
         titlebar: Some(TitlebarOptions {
             title: Some("SEVEN".into()),
             ..Default::default()
@@ -24,40 +27,74 @@ pub fn open(session: Session, cx: &mut App) -> impl Future<Output = bool> + use<
     async move { task.await.is_ok() }
 }
 
-struct Chat {
-    input: Entity<InputState>,
-    send: async_channel::Sender<String>,
-    messages: Vec<(bool, SharedString)>,
+pub struct Chat {
+    input: Entity<TextareaState>,
+    send: async_channel::Sender<Value>,
+    pub messages: Vec<Message>,
+    scroll: ScrollHandle,
     pending: bool,
     offline: bool,
-    scroll: ScrollHandle,
+    progress: Value,
+    started: Instant,
+    greeting: String,
+    tools: Value,
+    activity: Value,
+    panel: &'static str,
+    busy: bool,
+    note: String,
+    compact: bool,
+    normal: Size<Pixels>,
+    animate: bool,
 }
+
 impl Chat {
     fn new(session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Message SEVEN…"));
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 6)
+                .submit_on_enter(true)
+                .placeholder("Ask SEVEN anything…")
+        });
         cx.subscribe_in(&input, window, |this, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 this.submit(window, cx);
             }
+            cx.notify();
         })
         .detach();
         input.update(cx, |input, cx| input.focus(window, cx));
+        let _ = session.send.try_send(json!({"kind":"hello"}));
         cx.spawn(async move |view, cx| {
-            loop {
-                let reply = session.replies.recv().await;
-                let end = reply.is_err();
+            while let Ok(event) = session.replies.recv().await {
                 if view
                     .update(cx, |this, cx| {
-                        this.pending = false;
-                        match reply {
-                            Ok(text) => this.messages.push((false, text.into())),
-                            Err(_) => this.offline = true,
-                        }
-                        this.scroll.scroll_to_bottom();
+                        this.receive(event);
                         cx.notify();
                     })
                     .is_err()
-                    || end
+                {
+                    return;
+                }
+            }
+            let _ = view.update(cx, |this, cx| {
+                this.offline = true;
+                this.pending = false;
+                this.busy = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+                if !view
+                    .update(cx, |this, _| {
+                        if !this.pending && !this.busy && !this.offline {
+                            this.refresh();
+                        }
+                        !this.offline
+                    })
+                    .unwrap_or(false)
                 {
                     break;
                 }
@@ -71,20 +108,73 @@ impl Chat {
             pending: false,
             offline: false,
             scroll: ScrollHandle::new(),
+            progress: Value::Null,
+            started: Instant::now(),
+            greeting: "Welcome to SEVEN".into(),
+            tools: Value::Null,
+            activity: Value::Null,
+            panel: "",
+            note: String::new(),
+            busy: false,
+            compact: false,
+            normal: window.bounds().size,
+            animate: crate::splash::motion_enabled(),
         }
+    }
+    fn refresh(&self) {
+        let _ = self.send.try_send(json!({"kind":"activity"}));
+    }
+    fn receive(&mut self, event: Value) {
+        match field(&event, "kind") {
+            "hello" => {
+                self.greeting = field(&event, "greeting").into();
+                self.tools = event["tools"].clone();
+                self.refresh();
+            }
+            "progress" => self.progress = event,
+            "activity" => {
+                if !field(&event, "note").is_empty() {
+                    self.note = field(&event, "note").into();
+                    self.busy = false;
+                }
+                self.activity = event;
+            }
+            "resume" | "error" => {
+                self.note = field(&event, "text").into();
+                self.busy = false;
+            }
+            "reply" => {
+                self.pending = false;
+                let follow = self.at_end();
+                self.messages.push(Message::new(false, event));
+                if follow {
+                    self.scroll.scroll_to_bottom();
+                }
+                self.refresh();
+            }
+            _ => {}
+        }
+    }
+    fn at_end(&self) -> bool {
+        self.scroll.offset().y + self.scroll.max_offset().y < px(38.)
     }
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
-        if self.pending || self.offline || text.is_empty() {
+        if self.pending || self.offline || self.busy || text.is_empty() {
             return;
         }
-        if self.send.try_send(text.clone()).is_err() {
-            self.offline = true;
-            cx.notify();
+        if self
+            .send
+            .try_send(json!({"kind":"chat","text":text}))
+            .is_err()
+        {
             return;
         }
-        self.messages.push((true, text.into()));
+        self.messages.push(Message::new(true, json!({"text":text})));
+        self.panel = "";
         self.pending = true;
+        self.progress = Value::Null;
+        self.started = Instant::now();
         self.input.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -92,131 +182,313 @@ impl Chat {
         self.scroll.scroll_to_bottom();
         cx.notify();
     }
-}
-fn logo(side: f32) -> impl IntoElement {
-    svg()
-        .data(include_bytes!("../assets/return.svg"))
-        .size(px(side))
-        .text_color(rgb(0xff702e))
-}
-impl Render for Chat {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = rgb(0x9fa5ae);
-        let active = !self.pending && !self.offline;
-        let history = div()
-            .id("transcript")
-            .flex_1()
-            .min_h_0()
+    fn toggle(&mut self, name: &'static str, cx: &mut Context<Self>) {
+        self.panel = if self.panel == name { "" } else { name };
+        if self.panel == "Activity" && !self.pending && !self.busy {
+            self.refresh();
+        }
+        cx.notify();
+    }
+    fn action(&self, label: &'static str, request: Value, cx: &Context<Self>) -> impl IntoElement {
+        let id = SharedString::from(format!("{label}{}", request["id"]));
+        chip(id, label).when(!self.busy && !self.pending && !self.offline, |d| {
+            d.on_click(cx.listener(move |this, _, _, cx| {
+                if this.send.try_send(request.clone()).is_ok() {
+                    this.busy = true;
+                    this.note = "Working…".into();
+                    cx.notify();
+                }
+            }))
+        })
+    }
+    fn panel(&self, cx: &Context<Self>) -> impl IntoElement {
+        let mut body = div()
+            .id("panel-body")
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .px_8()
-            .py_5()
-            .children(self.messages.iter().map(|(user, text)| {
-                div()
-                    .mb_6()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+            .max_h(px(235.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_sm();
+        if self.panel == "Activity" {
+            let jobs = items_of(&self.activity["jobs"]);
+            body = body
+                .child(format!(
+                    "Failed jobs   {}     ·     Running   {}",
+                    jobs.len(),
+                    self.activity["running"].as_u64().unwrap_or(0)
+                ))
+                .child(format!(
+                    "Pending consolidation   {}",
+                    self.activity["pending"]
+                        .as_u64()
+                        .map(|n| n.to_string())
+                        .unwrap_or("Unavailable".into())
+                ));
+            for job in jobs {
+                body = body
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(format!(
+                                "{} · {} attempts",
+                                field(job, "kind"),
+                                job["attempts"]
+                            ))
+                            .child(self.action(
+                                "Retry",
+                                json!({"kind":"retry","id":job["id"]}),
+                                cx,
+                            )),
+                    )
                     .child(
                         div()
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if *user { muted } else { rgb(0xff834f) })
-                            .child(if *user { "YOU" } else { "SEVEN" }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .line_height(px(25.))
-                            .child(text.clone()),
-                    )
-            }))
-            .when(self.pending, |d| {
-                d.child(div().text_color(muted).child("Thinking…"))
-            });
+                            .text_color(rgb(MUTED))
+                            .child(field(job, "error").to_owned()),
+                    );
+            }
+            body = body
+                .child(self.action("Run consolidation", json!({"kind":"sleep"}), cx))
+                .child(self.action("Inspect interrupted action", json!({"kind":"resume"}), cx))
+                .child(div().text_color(rgb(MUTED)).child(self.note.clone()));
+        } else {
+            for name in items_of(&self.tools).iter().filter_map(Value::as_str) {
+                if self.panel == "Memory" && !name.contains("memory") {
+                    continue;
+                }
+                body = body.child(div().flex_shrink_0().child(human(name)));
+            }
+        }
         div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(0x191b1f))
-            .text_color(rgb(0xf7f7f8))
+            .absolute()
+            .inset_0()
+            .id("overlay")
+            .occlude()
+            .bg(rgba(0x00000044))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.panel = "";
+                cx.notify();
+            }))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_6()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(rgb(0x303238))
-                    .child(logo(36.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("SEVEN"))
-                    .child(div().flex_1())
-                    .child(div().text_xs().text_color(muted).child(if self.offline {
-                        "Session ended · Restart SEVEN"
-                    } else {
-                        "Local session"
-                    })),
-            )
-            .when_else(
-                self.messages.is_empty(),
-                |d| {
-                    d.child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .gap_2()
-                            .child(logo(112.))
-                            .child(
-                                div()
-                                    .text_size(px(27.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Welcome to SEVEN"),
-                            )
-                            .child(div().text_color(muted).child("What can I help you with?")),
-                    )
-                },
-                |d| d.child(history),
-            )
-            .child(
-                div()
-                    .mx_6()
-                    .mb_6()
-                    .mt_3()
-                    .p_3()
+                    .absolute()
+                    .top(px(52.))
+                    .right(px(16.))
+                    .w(px(320.))
                     .rounded_xl()
+                    .p_4()
+                    .bg(rgb(0x24262b))
                     .border_1()
                     .border_color(rgb(0x41434b))
-                    .bg(rgb(0x25282e))
-                    .flex()
-                    .items_center()
-                    .gap_3()
+                    .id("panel")
+                    .occlude()
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.input).appearance(false)),
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .mb_3()
+                            .child(self.panel)
+                            .child(chip("close-panel", "×").on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.panel = "";
+                                    cx.notify();
+                                },
+                            ))),
                     )
+                    .child(body),
+            )
+    }
+}
+impl Render for Chat {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let small = self.compact
+            || window.bounds().size.width < px(600.)
+            || window.bounds().size.height < px(520.);
+        let empty = self.messages.is_empty();
+        let active = !self.pending
+            && !self.offline
+            && !self.busy
+            && !self.input.read(cx).value().trim().is_empty();
+        let focused = self.input.focus_handle(cx).is_focused(window);
+        let working =
+            !self.offline && (self.busy || self.activity["running"].as_u64().unwrap_or(0) > 0);
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .h(px(54.))
+            .flex_shrink_0()
+            .child(logo(32.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_sm()
+                    .child("SEVEN"),
+            )
+            .child(div().flex_1())
+            .child(div().size(px(7.)).rounded_full().bg(rgb(if self.offline {
+                MUTED
+            } else {
+                0x59ce9b
+            })))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(if self.offline { "Offline" } else { "Local" }),
+            )
+            .child(
+                chip("float", if self.compact { "Expand" } else { "Float" }).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        if !this.compact {
+                            this.normal = window.bounds().size;
+                        }
+                        this.compact = !this.compact;
+                        floating(window, this.compact, this.normal);
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                chip("activity", if working { "◌" } else { "•••" })
+                    .when(working && self.animate, |d| {
+                        window.request_animation_frame();
+                        d.opacity(0.7 + 0.3 * (self.started.elapsed().as_secs_f32() * 4.).cos())
+                    })
+                    .when(working, |d| d.text_color(rgb(ACCENT)))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle("Activity", cx))),
+            );
+        let composer = div()
+            .w_full()
+            .max_w(px(740.))
+            .rounded(px(20.))
+            .border_1()
+            .border_color(rgb(if focused { 0x995034 } else { 0x393c42 }))
+            .bg(rgb(0x24262b))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                Textarea::new(&self.input)
+                    .appearance(false)
+                    .aria_label("Message SEVEN"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        chip("memory", "◇  Memory")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle("Memory", cx))),
+                    )
+                    .child(
+                        chip("tools", "⌘  Tools")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle("Tools", cx))),
+                    )
+                    .child(div().flex_1())
                     .child(
                         div()
                             .id("send")
-                            .rounded_lg()
-                            .px_4()
-                            .py_2()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .bg(rgb(if active { 0xff7942 } else { 0x484951 }))
-                            .text_color(rgb(0x17191b))
+                            .size(px(34.))
+                            .rounded_full()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .text_xl()
+                            .bg(rgb(if active { ACCENT } else { 0x393c43 }))
+                            .text_color(rgb(if active { 0x121315 } else { MUTED }))
                             .when(active, |d| {
-                                d.cursor_pointer().hover(|s| s.bg(rgb(0xff9061))).on_click(
+                                d.cursor_pointer().hover(|s| s.bg(rgb(0xff936c))).on_click(
                                     cx.listener(|this, _, window, cx| this.submit(window, cx)),
                                 )
                             })
-                            .child("Send"),
+                            .child("↑"),
                     ),
+            );
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .flex_1()
+            .min_h_0()
+            .px(px(if small { 14. } else { 32. }))
+            .pb_4();
+        if empty {
+            content = content
+                .justify_center()
+                .gap_3()
+                .when(!small, |d| d.child(logo(104.)))
+                .child(
+                    div()
+                        .text_size(px(if small { 21. } else { 30. }))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.greeting.clone()),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(MUTED))
+                        .mb_3()
+                        .child("What’s on your mind?"),
+                );
+        } else {
+            let mut history = div()
+                .id("transcript")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .max_w(px(760.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                .py_4();
+            for (i, message) in self.messages.iter().enumerate() {
+                history = history.child(message.render(i, window, cx, self.animate));
+            }
+            if self.pending {
+                history =
+                    history.child(progress(&self.progress, self.started, window, self.animate));
+            }
+            content = content.child(history).when(!self.at_end(), |d| {
+                d.child(
+                    chip("bottom", "↓  Latest").on_click(cx.listener(|this, _, _, cx| {
+                        this.scroll.scroll_to_bottom();
+                        cx.notify();
+                    })),
+                )
+            });
+        }
+        content = content.child(composer).when(!small, |d| {
+            d.child(
+                div()
+                    .mt_2()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(if self.offline {
+                        "Session ended. Restart SEVEN to reconnect."
+                    } else if empty {
+                        "Everything runs on your device."
+                    } else {
+                        "Enter to send    ·    Shift + Enter for a new line"
+                    }),
             )
+        });
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgba(if self.compact { 0x141519bf } else { 0x141519ff }))
+            .text_color(rgb(0xf5f5f6))
+            .child(header)
+            .child(content)
+            .when(!self.panel.is_empty(), |d| d.child(self.panel(cx)))
     }
 }

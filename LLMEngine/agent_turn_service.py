@@ -78,7 +78,8 @@ class AgentTurnService:
                     if progress:
                         name = call.get("tool") or call["function"]["name"]
                         try:
-                            progress(AgentProgress(0, "receipt", outcome["status"], (name,)))
+                            status = "blocked" if outcome.get("error_code") == "DENIED" else outcome["status"]
+                            progress(AgentProgress(0, "receipt", status, (name,)))
                         except Exception:
                             log.exception("Progress callback failed")
                     if outcome["status"] == "succeeded":
@@ -194,8 +195,13 @@ class AgentTurnService:
 
         request_messages = history_manager.get_trimmed_history(self.context.messages) + [user_message]
 
+        planning = True
+
         def complete(messages, **kwargs):
-            stage("generating")
+            nonlocal planning
+            if not planning:
+                stage("generating")
+            planning = False
             return self.complete(messages, memory_context=dynamic_context,
                                  current_index=len(request_messages) - 1, **kwargs)
 

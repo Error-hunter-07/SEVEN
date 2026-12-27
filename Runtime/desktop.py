@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+from pathlib import Path
 from datetime import datetime
 
 
@@ -68,7 +69,13 @@ def turn(service, text, emit):
     for action in result.actions:
         if action not in actions:
             actions.append(action)
-    emit(kind="reply", text=result.text or "No response returned.", status=result.status,
+    text = result.text or "No response returned."
+    # The CLI prepends this exact warning. Keep it in the structured receipt
+    # when a separate successful attempt has a verified memory record.
+    if (memories and ("store_semantic_memory", "blocked") in actions
+            and tuple(result.warnings) == ("Restricted tool: store_semantic_memory",)):
+        text = text.removeprefix("Unconfirmed actions: Restricted tool: store_semantic_memory\n")
+    emit(kind="reply", text=text, status=result.status,
          actions=actions, memories=memories, warnings=result.warnings,
          persistence=result.persistence_status, turn=result.turn_id)
 
@@ -90,7 +97,7 @@ def serve(application, commands, events):
                     from ToolCalling.tool_catalog import registry
                     hour = datetime.now().hour
                     period = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
-                    name = os.getenv("SEVEN_DISPLAY_NAME") or os.getenv("USERNAME", "").title()
+                    name = os.getenv("SEVEN_DISPLAY_NAME") or Path.home().name.title()
                     emit(kind="hello", greeting=f"Good {period}" + (f", {name}" if name else "") + ".",
                          tools=[tool.name for tool in registry.list_tools()])
                 elif kind in {"activity", "retry", "sleep"}:

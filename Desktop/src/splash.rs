@@ -39,7 +39,7 @@ impl Splash {
 }
 
 #[cfg(windows)]
-fn motion_enabled() -> bool {
+pub fn motion_enabled() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
@@ -52,7 +52,7 @@ fn motion_enabled() -> bool {
 }
 
 #[cfg(not(windows))]
-fn motion_enabled() -> bool {
+pub fn motion_enabled() -> bool {
     true
 }
 
@@ -60,7 +60,7 @@ impl Render for Splash {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut phase = self.start.elapsed().as_secs_f32() / 1.85;
         let mut reveal = 1.;
-        if self.animate && self.state == State::Starting {
+        if self.animate && matches!(self.state, State::Starting | State::Stage(_)) {
             reveal = 0.;
         } else if self.animate
             && let Some(ready) = self.ready
@@ -97,6 +97,10 @@ impl Render for Splash {
                 .text_size(px(13.))
                 .text_color(rgb(0xc9cbd0))
                 .child("STARTING…"),
+            State::Stage(label) => div()
+                .text_size(px(14.))
+                .text_color(rgb(0xc9cbd0))
+                .child(format!("{label}…")),
             State::Ready => div()
                 .text_size(px(19.))
                 .font_weight(FontWeight::SEMIBOLD)

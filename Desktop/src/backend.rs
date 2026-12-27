@@ -1,4 +1,5 @@
 use async_channel::Sender;
+use serde_json::Value;
 use std::{
     io::{self, BufRead, BufReader, Write},
     path::Path,
@@ -8,13 +9,14 @@ use std::{
 #[derive(Clone, Copy, PartialEq)]
 pub enum State {
     Starting,
+    Stage(&'static str),
     Ready,
     Failed(&'static str),
 }
 
 pub struct Session {
-    pub send: Sender<String>,
-    pub replies: async_channel::Receiver<String>,
+    pub send: Sender<Value>,
+    pub replies: async_channel::Receiver<Value>,
 }
 pub fn start() -> (async_channel::Receiver<State>, Session) {
     let (send, requests) = async_channel::bounded(1);
@@ -31,8 +33,8 @@ pub fn start() -> (async_channel::Receiver<State>, Session) {
 
 fn supervise(
     tx: &Sender<State>,
-    requests: async_channel::Receiver<String>,
-    answers: Sender<String>,
+    requests: async_channel::Receiver<Value>,
+    answers: Sender<Value>,
 ) -> io::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let python = if cfg!(windows) {
@@ -69,7 +71,18 @@ fn supervise(
             if tx.send_blocking(State::Ready).is_err() {
                 break;
             }
-        } else if ready && let Ok(text) = serde_json::from_str::<String>(&line) {
+        } else if !ready && let Ok(event) = serde_json::from_str::<Value>(&line) {
+            let label = match event["label"].as_str() {
+                Some("Opening local storage") => "Opening local storage",
+                Some("Loading language models") => "Loading language models",
+                Some("Preparing memory") => "Preparing memory",
+                Some("Starting session") => "Starting session",
+                _ => continue,
+            };
+            if tx.send_blocking(State::Stage(label)).is_err() {
+                break;
+            }
+        } else if ready && let Ok(text) = serde_json::from_str::<Value>(&line) {
             if answers.send_blocking(text).is_err() {
                 break;
             }

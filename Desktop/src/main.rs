@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod chat;
+mod controls;
+mod messages;
 
 mod backend;
 mod orbit;
