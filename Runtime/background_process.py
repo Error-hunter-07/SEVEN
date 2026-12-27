@@ -4,14 +4,14 @@ Runtime/background_process.py
 Owns launch configuration for the BACKGROUND mini-LLM (role="background")
 — a small, CPU-only model dedicated to semantic-memory extraction
 (MemoryManagement/semantic_memory/memory_extractor.py) and episodic/
-chunk summarization (MemoryManagement/episodic_memory/summarizer.py,
-LLMEngine/chunk_summary_worker.py), so that work stops competing with
+chunk summarization (MemoryManagement/episodic_memory/episode_summarizer.py,
+LLMEngine/workers/chunk_summary_worker.py), so that work stops competing with
 the main chat model for the same GPU-resident llama-server slot.
 
 CHANGED (background mini-LLM): previously there was only ever one
 llama-server process (role="main"), and every LLM call in the app —
 including background memory-extraction and summarization work — shared
-it via the single lock in LLMEngine/llm_request_lock.py. That lock made
+it via the single lock in LLMEngine/request_scheduler.py. That lock made
 the contention SAFE (no two requests ever hit the --parallel 1 server at
 once) but did not remove it: a background extraction call still had to
 wait its turn behind the main chat completion, and vice-versa. Running a
@@ -146,10 +146,6 @@ def stop_if_running() -> None:
     raising, since callers (LLMEngine/cli.py's shutdown path) shouldn't
     need to know whether the background model was actually running.
 
-    Without this, LLMEngine/cli.py's shutdown sequence — which only
-    knows about the "main" role via LLMEngine.llm_client.process_manager
-    — would stop the main llama-server but leave the background one
-    running as an orphaned subprocess after the app exits.
     """
     try:
         pm = ProcessManager.get_instance(role="background")

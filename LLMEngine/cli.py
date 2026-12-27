@@ -1,30 +1,27 @@
-"""
-LLMEngine/cli.py
-
-The interactive REPL loop split out of llm_client.py so llm_client
-can be imported as a pure library (by tests, or by a future non-CLI
-frontend) without triggering an input() loop as a side effect of import.
-
-Run with: python -m LLMEngine.cli
-
-ADDED: /sleep and /sleep N commands that trigger the Knowledge Graph
-sleep pipeline. The pipeline is imported lazily (inside the handler)
-so a missing KnowledgeGraph package never blocks normal chat startup.
-
-COMMANDS:
-  /stop          — flush pending work, write episodic memory, exit.
-  /sleep         — run the KG sleep pipeline (up to MAX_BATCHES_PER_SLEEP sessions).
-  /sleep N       — run the KG sleep pipeline for up to N sessions.
-  /sleep status  — show how many sessions are pending in the queue.
-"""
-
-from LLMEngine.llm_client import ask_llm, process_manager
-import LLMEngine.extraction_worker as extraction_worker
-import Runtime.background_process as background_process
-from SessionManager.session_lifecycle import on_session_end
+"""Interactive terminal entry point. Run with python -m LLMEngine.cli."""
+from Runtime.application import application
+from LLMEngine.terminal_formatter import format_for_display
 from GlobalHelpers.logger import get_logger
+from LLMEngine.agent_loop import MAX_TOOL_ITERATIONS_PER_TASK
 
 log = get_logger(__name__)
+
+
+def _show_agent_progress(event) -> None:
+    """Show concise task status without printing private model reasoning."""
+    if event.status == "planning":
+        print(f"\n[Agent] Planning task (maximum {MAX_TOOL_ITERATIONS_PER_TASK} iterations).", flush=True)
+    elif event.status == "executing":
+        tools = ", ".join(event.tool_names) or "planned step"
+        print(f"[Agent] Iteration {event.iteration}/{MAX_TOOL_ITERATIONS_PER_TASK}: {tools}", flush=True)
+    elif event.status == "reviewing":
+        print(f"[Agent] Iteration {event.iteration}/{MAX_TOOL_ITERATIONS_PER_TASK}: checking tool results", flush=True)
+    elif event.status == "complete":
+        print(f"[Agent] Task finished after {event.iteration} tool iteration(s).", flush=True)
+    elif event.status in ("partial", "failed", "cancelled"):
+        print(f"[Agent] Turn {event.status}.", flush=True)
+    elif event.status == "iteration_limit":
+        print("[Agent] Iteration limit reached; summarizing verified progress.", flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -89,72 +86,31 @@ def _handle_sleep(arg: str) -> None:
 # ---------------------------------------------------------------------------
 
 def run() -> None:
-    """
-    The /stop path and the finally-block fallback below can both end up
-    calling on_session_end for the same session — that's intentional,
-    not a bug. on_session_end is idempotent (guarded by the
-    active_sessions marker), so the finally block acts purely as a
-    safety net: Ctrl+C during input(), an uncaught exception mid-turn,
-    or any other unexpected exit still gets a clean episodic-memory
-    write instead of silently losing that session's history.
-    """
-    try:
-        while True:
-            try:
-                user_query = input("You: ")
-            except EOFError:
-                # stdin closed (e.g. piped input ran out) — treat like a
-                # clean stop rather than falling through to the generic
-                # exception handler below.
-                break
-
-            stripped = user_query.strip()
-
-            # ── /stop ─────────────────────────────────────────────────
-            if stripped.lower() == "/stop":
-                extraction_worker.flush_and_wait(timeout=120)
-                on_session_end(process_manager.session_id)
-                process_manager.stop_from_cli()
-                background_process.stop_if_running()
-                break
-
-            # ── /sleep [N | status] ───────────────────────────────────
-            if stripped.lower().startswith("/sleep"):
-                arg = stripped[len("/sleep"):].strip()
-                _handle_sleep(arg)
-                continue
-
-            # ── normal turn ───────────────────────────────────────────
-            answer = ask_llm(user_query)
-
-            print("\nAssistant:")
-            print(answer)
-
-    except KeyboardInterrupt:
-        print("\nInterrupted — closing session cleanly...")
-        log.warning(
-            "KeyboardInterrupt received — closing session for %s.",
-            process_manager.session_id,
-        )
-    except Exception:
-        log.exception("Unhandled exception in CLI loop — attempting a clean session close.")
-    finally:
-        # Order matters here: flush pending extraction work and write the
-        # episodic summary WHILE the LLM server is still guaranteed to be
-        # running, and only stop the server as the very last step.
+    with application() as service:
         try:
-            extraction_worker.flush_and_wait(timeout=120)
-        except Exception:
-            log.exception("Failed to flush extraction worker during shutdown (non-fatal).")
-        try:
-            on_session_end(process_manager.session_id)
-        except Exception:
-            log.exception("on_session_end failed during shutdown (non-fatal).")
-        try:
-            process_manager.stop_from_cli()
-        except Exception:
-            log.exception("process_manager.stop_from_cli failed during shutdown (non-fatal).")
-        background_process.stop_if_running()
+            while True:
+                query = input("You: ")
+                command = query.strip()
+                if command.lower() == "/stop":
+                    break
+                if command == "/jobs" or command.startswith("/jobs retry "):
+                    from Database.jobs import durable_jobs_db_client as jobs
+                    if command == "/jobs":
+                        print(jobs.dead_jobs() or "No dead-letter jobs.")
+                    else:
+                        print("Requeued" if jobs.requeue_dead_job(command[12:].strip()) else "No matching dead job")
+                    continue
+                if command.lower().startswith("/sleep"):
+                    _handle_sleep(command[len("/sleep"):].strip())
+                    continue
+                if command.split(maxsplit=1)[:1] == ["/resume"]:
+                    answer = service.resume(command[7:].strip() or None, previous_session=True)
+                else:
+                    answer = service.ask(query, progress_callback=_show_agent_progress)
+                print("\nAssistant:")
+                print(format_for_display(answer))
+        except (EOFError, KeyboardInterrupt):
+            print("\nClosing session.")
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ never silently drift apart in behavior.
 """
 
 import MemoryManagement.episodic_memory.episodic_memory_store as episodic_memory_store
-from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
+from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory
 import Tools.scratchpad_tool as scratchpad_tool
 from GlobalHelpers.logger import get_logger
 
@@ -56,7 +56,7 @@ def _compile_episode_with_facts(episode: dict) -> str:
     return "\n".join(lines)
 
 
-def search_and_compile_episodic_context(query: str, k: int = 3) -> str:
+def search_and_compile_episodic_context(query: str, k: int = 3, *, strict=False) -> str:
     """
     Shared search-and-compile logic. Semantically searches episode
     title+summary text, and for each match, pulls its linked semantic
@@ -77,6 +77,8 @@ def search_and_compile_episodic_context(query: str, k: int = 3) -> str:
     try:
         episodes = episodic_memory_store.search_episodes(query, k=k)
     except Exception:
+        if strict:
+            raise
         log.exception("search_episodes failed for query '%s' (non-fatal).", query[:80])
         return ""
 
@@ -113,7 +115,9 @@ def search_episodic_memory(query: str, k: int = 3) -> str:
         A formatted string of matched episodes with their linked facts,
         or a 'no results' message.
     """
-    output = search_and_compile_episodic_context(query, k=k)
+    if not episodic_memory_store.is_available():
+        raise RuntimeError("Episodic memory unavailable")
+    output = search_and_compile_episodic_context(query, k=k, strict=True)
     if not output:
         output = "No relevant past sessions found."
 
@@ -147,13 +151,15 @@ def browse_episodic_memory(
         A formatted string of matched episodes with their linked facts,
         or a 'no results' message.
     """
+    if not episodic_memory_store.is_available():
+        raise RuntimeError("Episodic memory unavailable")
     try:
         episodes = episodic_memory_store.get_episodes_filtered(
             mode=mode, query=query, limit=limit, session_id=session_id, within_days=within_days,
         )
     except Exception:
         log.exception("browse_episodic_memory failed for mode='%s' (non-fatal).", mode)
-        episodes = []
+        raise
 
     if not episodes:
         output = "No matching episodes found."

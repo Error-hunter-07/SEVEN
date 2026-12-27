@@ -48,11 +48,11 @@ RETURN CONVENTIONS:
 from __future__ import annotations
 
 import json
-import requests
+from LLMEngine.completion_client import CompletionTimeout
 from dataclasses import dataclass, field
 from typing import Optional
 
-import LLMEngine.llm_request_lock as llm_request_lock
+from LLMEngine.llama_cpp_client import client as completion_client
 from GlobalHelpers.config import settings
 from GlobalHelpers.logger import get_logger
 from KnowledgeGraph.constants import (
@@ -63,6 +63,8 @@ from KnowledgeGraph.constants import (
     OPERATION_PROPOSAL_TIMEOUT,
     OPERATION_PROPOSAL_MAX_TOKENS,
     PIPELINE_TEMPERATURE,
+)
+from KnowledgeGraph.prompts.operation_proposal_prompt import (
     build_operation_proposal_system,
     build_operation_proposal_user,
 )
@@ -148,6 +150,12 @@ def _parse_operation(raw, valid_ids: set[str]):
         if val is None or (isinstance(val, (str, list)) and not val):
             return None
 
+    if "confidence" in raw and (type(raw["confidence"]) not in (float, int)
+                                or not 0 <= raw["confidence"] <= 1):
+        return None
+    evidence = raw.get("evidence_memory_ids", [])
+    if not isinstance(evidence, list) or any(not isinstance(mid, str) or not mid for mid in evidence):
+        return None
     op = ProposedOperation(op_type=op_type, raw=raw)
 
     try:
@@ -211,13 +219,10 @@ def _parse_response(raw, bundle, valid_ids: set[str]):
     if not raw_ops:
         return []
 
-    return [
-        op for op in (_parse_operation(r, valid_ids) for r in raw_ops)
-        if op is not None
-    ]
+    ops = [_parse_operation(row, valid_ids) for row in raw_ops]
+    return ops if all(ops) else None
 
 
-# Public API
 def propose_operations(
     resolved: list[ResolutionResult],
     subgraph: Subgraph,
@@ -242,6 +247,7 @@ def propose_operations(
       list[ProposedOperation]  — LLM call succeeded. May be empty.
       None                     — LLM call failed. Session stays pending.
     """
+    global retries
     valid = [r for r in resolved if r.node_id]
     if not valid:
         return []
@@ -290,7 +296,7 @@ def propose_operations(
     )
 
     try:
-        response = llm_request_lock.post_completion(
+        response = completion_client.complete(
             {
                 "model": settings.llm_model,
                 "messages": [
@@ -304,19 +310,15 @@ def propose_operations(
             role="main",
             timeout=OPERATION_PROPOSAL_TIMEOUT,
         )
-        response.raise_for_status()
-        raw = (
-            response.json()
-            .get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            .strip()
-        )
-    except requests.exceptions.Timeout as e:
+        if response.finish_reason == "length":
+            return None
+        raw = response.content.strip()
+    except CompletionTimeout as e:
         retries += 1
         log.warning(
             "propose_operations: LLM call timed out, retry count = %s", retries,
         )
+        return None
     except Exception as e:
         log.error(
             "propose_operations: LLM call failed: %s", e, exc_info=True,

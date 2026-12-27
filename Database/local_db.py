@@ -1,96 +1,17 @@
+"""SQLite schema, thread-local connections and transaction boundaries.
+
+Every table has one initializer registered in _ensure_schema. Schema setup
+is retryable and runs on application startup or first connection.
 """
-Database/local_db.py
-
-Single embedded SQLite database for the app's local structured storage.
-Holds two tables now: working_memory and active_sessions.
-
-CHANGED: episodic_memory is no longer a SQLite table. It moved to its
-own ChromaDB collection (MemoryManagement/episodic_memory/episodic_memory_store.py)
-because its primary access pattern is semantic search ("what did we
-discuss about X"), not exact-match lookup — the same reasoning that
-keeps working_memory and active_sessions in SQLite (always looked up by
-session_id/id, never by meaning) but puts semantic_memory in Chroma.
-Running a parallel SQLite copy of the same data alongside the Chroma
-collection would have been pure redundancy, not defense in depth.
-
-CHANGED: active_sessions gained three columns to make crash recovery
-genuinely useful instead of a last-resort guess:
-  - chunk_summaries: rolling 5-turn summaries, written live during the
-    session (see LLMEngine/chunk_summary_worker.py), so a crash mid-way
-    through a long session still has real narrative content to recover
-    from, not just whatever's in working_memory.
-  - full_conversation: the raw message history, overwritten each turn,
-    as the last-resort fallback if even chunk summarization hasn't
-    caught up yet (e.g. a crash in the first 4 turns).
-  - related_semantic_memory_ids: which semantic-memory facts were
-    created during this session, persisted turn-by-turn instead of only
-    living in an in-memory dict (SessionManager/session_memory_tracker.py)
-    that a crash would simply lose.
-
-ADDED (Knowledge Graph — Phase 1):
-  Six new tables prefixed `kg_` live in the same SQLite file. The KG is
-  a relationship layer over the existing memory stack — it never
-  duplicates memory content, only links concepts to each other and back
-  to the memories that support them.
-
-  kg_nodes          — one row per stable concept (Person, Technology,
-                       Project, …). The canonical entity store.
-  kg_edges          — directed relationships between nodes.
-                       source --[relation]--> target, with confidence,
-                       weight, active flag, and evidence memory ids.
-  kg_node_aliases   — alternative names for a node (postgres, pgsql,
-                       "postgres db" all map to the PostgreSQL node).
-                       Powers the O(1) alias index used during entity
-                       resolution so the LLM never needs to scan nodes.
-  kg_node_keywords  — inverted keyword index. Each meaningful word from
-                       a node's name/heading maps to the node id. Lets
-                       candidate generation find nodes without embeddings
-                       for 95%+ of queries.
-  kg_memory_nodes   — link table between episodic/semantic memory ids
-                       and graph nodes. Lets Seven trace any graph
-                       relationship back to the raw memories that
-                       established it ("why do you think I use Postgres?").
-  kg_graph_logs     — append-only audit log of every graph operation
-                       (insert_node, insert_edge, merge_node, etc.).
-                       Versioning without a full diff engine — the log
-                       IS the version history.
-
-  All six tables follow the same _ensure_*_schema() pattern as the
-  existing tables and are registered in _ensure_schema() so they are
-  created on startup alongside working_memory and active_sessions.
-
-ADDED (Knowledge Graph — sleep queue):
-  kg_sleep_queue     — durable hand-off table between a session ending
-                       and the sleep pipeline processing it. Populated
-                       in SessionManager/session_lifecycle.py's
-                       on_session_end (and crash recovery's
-                       _finalize_crashed_session) BEFORE the
-                       active_sessions row is deleted, so the session's
-                       episodic id, semantic memory ids, and narrative
-                       text all survive past close_session(). The sleep
-                       pipeline reads pending rows from here instead of
-                       reconstructing session context from ChromaDB
-                       metadata after the fact. A row is only deleted
-                       (or its processed_at stamped) once the sleep
-                       pipeline has actually consumed it, so
-                       count_pending() also doubles as "how many
-                       sessions are waiting to be processed".
-
-SCHEMA INIT: each table has its own independent _ensure_*_schema()
-function rather than one shared executescript() blob, so a DDL problem
-in one table's block can't take a working, unrelated table's init down
-with it.
-"""
-
 import sqlite3
 import os
 import threading
+from contextlib import contextmanager
 from GlobalHelpers.logger import get_logger
 
 log = get_logger(__name__)
 
-DB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-os.makedirs(DB_DIR, exist_ok=True)
+DB_DIR = os.environ.get("SEVEN_DATA_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 DB_PATH = os.path.join(DB_DIR, "seven_local.db")
 
 _local = threading.local()
@@ -99,6 +20,7 @@ _schema_ready = False
 
 
 def _create_connection() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA foreign_keys=ON;")
@@ -107,9 +29,115 @@ def _create_connection() -> sqlite3.Connection:
 
 
 def get_connection() -> sqlite3.Connection:
+    override = getattr(_local, "override", None)
+    if override is not None:
+        return override
     if getattr(_local, "conn", None) is None:
+        _ensure_schema()
         _local.conn = _create_connection()
     return _local.conn
+
+
+@contextmanager
+def use_connection(connection):
+    """Temporarily route this thread's DB clients to a supplied connection."""
+    previous = getattr(_local, "override", None)
+    _local.override = connection
+    try:
+        yield connection
+    finally:
+        _local.override = previous
+
+
+class _TransactionConnection:
+    """Defer client commits until the enclosing transaction completes."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.failed = False
+        self.on_commit = []
+
+    def execute(self, *args, **kwargs):
+        try:
+            return self.connection.execute(*args, **kwargs)
+        except sqlite3.Error:
+            # Some clients catch SQLite errors and return a failure value.
+            # Remember the error even if the caller continues processing.
+            self.failed = True
+            raise
+
+    def commit(self):
+        # The outer context owns the commit for all participating clients.
+        pass
+
+    def rollback(self):
+        # A client rollback must cancel the whole unit of work. Rolling back
+        # immediately would let later client writes escape the transaction.
+        self.failed = True
+
+
+def after_commit(callback):
+    """Publish in-memory effects only once the outer SQLite write commits."""
+    transaction = getattr(_local, "override", None)
+    if isinstance(transaction, _TransactionConnection):
+        transaction.on_commit.append(callback)
+    else:
+        callback()
+
+
+@contextmanager
+def join_transaction():
+    """Reuse an existing write transaction for operations owned by a caller."""
+    existing = getattr(_local, "override", None)
+    if isinstance(existing, _TransactionConnection):
+        yield existing
+    else:
+        with atomic_transaction() as conn:
+            yield conn
+
+
+@contextmanager
+def atomic_transaction():
+    """Group client writes and acknowledgement into one SQLite commit."""
+    if getattr(_local, "override", None) is not None:
+        raise RuntimeError("Nested SQLite transactions are not supported")
+    conn = get_connection()
+    conn.execute("BEGIN IMMEDIATE")
+    transaction = _TransactionConnection(conn)
+    try:
+        with use_connection(transaction):
+            yield transaction
+        if transaction.failed:
+            raise RuntimeError("SQLite transaction marked for rollback")
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    for callback in transaction.on_commit:
+        try:
+            callback()
+        except Exception:
+            log.exception("Post-commit notification failed")
+
+
+@contextmanager
+def snapshot_connection():
+    """
+    Provide an isolated graph preview for LLM planning.
+
+    The backup gives the resolver a consistent view and permits it to create
+    provisional nodes without holding a write lock on the live database.
+    The caller must recheck resolutions when applying the plan.
+    """
+    snapshot = sqlite3.connect(":memory:")
+    snapshot.row_factory = sqlite3.Row
+    try:
+        get_connection().backup(snapshot)
+        snapshot.execute("PRAGMA foreign_keys=ON")
+        with use_connection(snapshot):
+            yield snapshot
+    finally:
+        snapshot.close()
 
 
 def _ensure_working_memory_schema(conn: sqlite3.Connection) -> None:
@@ -566,7 +594,7 @@ def _ensure_kg_sleep_queue_schema(conn: sqlite3.Connection) -> None:
                               ChromaDB without re-deriving it.
       semantic_memory_ids   — JSON list of ChromaDB semantic_memory ids
                               created during this session (from
-                              session_memory_tracker.get_and_clear()).
+                              session_memory_tracker.get_session_memory_ids()).
                               Lets the pipeline fetch each fact's text
                               individually via semantic_memory.get_by_ids().
       conversation_text     — chunk_summaries joined into one string, or
@@ -613,7 +641,110 @@ def _ensure_kg_sleep_queue_schema(conn: sqlite3.Connection) -> None:
     )
 
 
+def _ensure_durable_jobs_schema(conn: sqlite3.Connection) -> None:
+    # Jobs and chunk receipts survive worker restarts. Receipts are removed
+    # after acknowledgement, when replay no longer needs the saved summary.
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS durable_jobs (
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+            available REAL NOT NULL, owner TEXT, lease_until REAL,
+            error TEXT, created REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS durable_jobs_ready
+            ON durable_jobs(kind, state, available);
+    """)
+
+
+def _ensure_agent_turns_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS agent_turns (
+            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, query TEXT NOT NULL,
+            status TEXT NOT NULL, created REAL NOT NULL
+        );
+    """)
+
+
+def _ensure_tool_executions_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS tool_executions (
+            id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES agent_turns(id),
+            name TEXT NOT NULL, arguments TEXT NOT NULL, status TEXT NOT NULL,
+            result TEXT, created REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS executions_by_turn ON tool_executions(turn_id);
+    """)
+
+
+def _ensure_episode_archive_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS episode_archive (
+            episode_id TEXT PRIMARY KEY, replacement TEXT NOT NULL, eligible_after REAL NOT NULL
+        );
+    """)
+
+
+def _ensure_session_turns_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS session_turns (
+            session_id TEXT NOT NULL, number INTEGER NOT NULL,
+            question TEXT NOT NULL, answer TEXT NOT NULL,
+            PRIMARY KEY(session_id, number)
+        );
+    """)
+    if "turn_id" not in {r[1] for r in conn.execute("PRAGMA table_info(session_turns)")}:
+        conn.execute("ALTER TABLE session_turns ADD COLUMN turn_id TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS session_turn_identity ON session_turns(turn_id)")
+
+
+def _ensure_session_finalizations_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS session_finalizations (
+            session_id TEXT PRIMARY KEY, stage TEXT NOT NULL, payload TEXT NOT NULL,
+            episode_id TEXT
+        );
+    """)
+
+
+def _ensure_chunk_receipts_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS chunk_receipts (
+            id TEXT PRIMARY KEY, summary TEXT NOT NULL
+        );
+    """)
+
+
+def _ensure_memory_reviews_schema(conn):
+    # Store review requests separately so a future UI can resolve them.
+    conn.execute("""CREATE TABLE IF NOT EXISTS memory_reviews (
+        memory_id TEXT PRIMARY KEY, candidate_ids TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+
+
+def _ensure_job_results_schema(conn):
+    # Retain generated outputs before applying them so retries reuse the same facts.
+    conn.execute("""CREATE TABLE IF NOT EXISTS job_results (
+        job_id TEXT PRIMARY KEY, result TEXT NOT NULL
+    )""")
+
+
+def _ensure_semantic_write_operations_schema(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS semantic_write_operations (
+        operation_id TEXT PRIMARY KEY, memory_id TEXT NOT NULL, plan TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+
+
 def _ensure_schema() -> None:
+    """
+    Initialize every required table before allowing database clients to run.
+
+    SQLite's executescript() may commit earlier DDL before a later statement
+    fails. The schema functions use CREATE IF NOT EXISTS so a subsequent
+    startup can safely retry those definitions. A failed initialization must
+    leave _schema_ready false and surface the table name to the caller.
+    """
     global _schema_ready
     if _schema_ready:
         return
@@ -632,17 +763,38 @@ def _ensure_schema() -> None:
                 ("kg_memory_nodes",  _ensure_kg_memory_nodes_schema),
                 ("kg_graph_logs",    _ensure_kg_graph_logs_schema),
                 ("kg_sleep_queue",   _ensure_kg_sleep_queue_schema),
+                ("durable_jobs",     _ensure_durable_jobs_schema),
+                ("agent_turns", _ensure_agent_turns_schema),
+                ("tool_executions", _ensure_tool_executions_schema),
+                ("episode_archive", _ensure_episode_archive_schema),
+                ("session_turns", _ensure_session_turns_schema),
+                ("session_finalizations", _ensure_session_finalizations_schema),
+                ("chunk_receipts", _ensure_chunk_receipts_schema),
+                ("memory_reviews", _ensure_memory_reviews_schema),
+                ("job_results", _ensure_job_results_schema),
+                ("semantic_write_operations", _ensure_semantic_write_operations_schema),
             ):
                 try:
                     fn(conn)
                     conn.commit()
                     log.info("Local SQLite schema ready for '%s' at %s", name, DB_PATH)
-                except Exception:
+                except Exception as exc:
                     conn.rollback()
-                    log.exception("Failed to initialize schema for '%s' (non-fatal, other tables continue).", name)
+                    # CHANGED: Continuing here previously marked the database
+                    # ready with missing tables or indexes.
+                    #
+                    # Stop initialization at the first failure. Earlier DDL
+                    # may already be committed by executescript(), so a retry
+                    # relies on the schema functions being idempotent. Preserve
+                    # the original exception for diagnosis.
+                    log.exception("Failed to initialize required schema '%s' at %s.", name, DB_PATH)
+                    raise RuntimeError(f"Failed to initialize SQLite schema '{name}'") from exc
         finally:
             conn.close()
+        # Set this only after every schema function and commit succeeds.
         _schema_ready = True
 
 
-_ensure_schema()
+def initialize():
+    """Prepare all tables explicitly at application startup."""
+    _ensure_schema()

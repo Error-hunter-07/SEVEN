@@ -50,6 +50,7 @@ cross-references — don't require a migration later):
 import json
 import time
 import uuid
+from Database.memory import episode_archive_db_client
 from datetime import datetime, timezone
 
 from GlobalHelpers.logger import get_logger
@@ -134,6 +135,10 @@ def _get_db():
     return chroma_module.episodic_memory_db
 
 
+def is_available() -> bool:
+    return _get_db() is not None
+
+
 def insert_episode(
     session_id,
     title,
@@ -147,6 +152,7 @@ def insert_episode(
     importance=0.5,
     decay_count=0,
     merged_from=None,
+    episode_id=None,
 ) -> str | None:
     """Embeds title+summary and stores the episode. Returns the new
     episode id on success, None on failure (including DB not ready)."""
@@ -160,7 +166,9 @@ def insert_episode(
         log.warning("insert_episode: empty summary — refusing to store an unusable episode.")
         return None
 
-    episode_id = f"ep_{uuid.uuid4().hex[:12]}"
+    if episode_id and db.get(episode_id):
+        return episode_id
+    episode_id = episode_id or f"ep_{uuid.uuid4().hex[:12]}"
     document_text = f"{title or ''}\n{summary}".strip()
 
     metadata = _metadata_from_fields(
@@ -179,28 +187,31 @@ def insert_episode(
     return episode_id
 
 
-def search_episodes(query: str, k: int = 5) -> list[dict]:
+def search_episodes(query: str, k: int = 5, where=None) -> list[dict]:
     """Semantic search over episode title+summary text."""
     db = _get_db()
     if db is None:
         return []
-    results = db.search(query=query, k=k)
-    return [_row_from_result(r) for r in results]
+    hidden = episode_archive_db_client.archived_ids()
+    results = db.search(query=query, k=k + len(hidden), where=where)
+    return [_row_from_result(r) for r in results if r["id"] not in hidden][:k]
+
+
+def get_episode_by_id(episode_id: str):
+    """Resolve exact historical evidence, including archived sources."""
+    db = _get_db()
+    row = db.get(episode_id) if db and episode_id else None
+    return _row_from_result(row) if row else None
 
 
 def get_recent_episodes(limit: int = 5) -> list[dict]:
-    """
-    Most recent episodes, newest first. Chroma's .get() has no ORDER BY,
-    so this fetches a reasonably-bounded superset (limit * 4, capped)
-    and sorts by start_time_epoch in Python — cheap at the scale this
-    app operates at (dozens to low hundreds of episodes, not millions).
-    """
+    """Exclude archived sources and sort before applying the result limit."""
     db = _get_db()
     if db is None:
         return []
-    fetch_cap = min(max(limit * 4, 20), 200)
-    raw = db.get_by_metadata(where={}, limit=fetch_cap) if hasattr(db, "get_by_metadata") else []
-    rows = [_row_from_result(r) for r in raw]
+    raw = db.get_by_metadata(where={})
+    hidden = episode_archive_db_client.archived_ids()
+    rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0, reverse=True)
     return rows[:limit]
 
@@ -219,9 +230,9 @@ def get_oldest_episodes(limit: int = 5) -> list[dict]:
     db = _get_db()
     if db is None:
         return []
-    fetch_cap = min(max(limit * 4, 20), 200)
-    raw = db.get_by_metadata(where={}, limit=fetch_cap) if hasattr(db, "get_by_metadata") else []
-    rows = [_row_from_result(r) for r in raw]
+    raw = db.get_by_metadata(where={})
+    hidden = episode_archive_db_client.archived_ids()
+    rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0)  # ascending = oldest first
     return rows[:limit]
 
@@ -234,8 +245,9 @@ def get_episodes_by_session(session_id: str) -> list[dict]:
     db = _get_db()
     if db is None or not session_id:
         return []
-    raw = db.get_by_metadata(where={"session_id": session_id}) if hasattr(db, "get_by_metadata") else []
-    rows = [_row_from_result(r) for r in raw]
+    raw = db.get_by_metadata(where={"session_id": session_id})
+    hidden = episode_archive_db_client.archived_ids()
+    rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0, reverse=True)
     return rows
 
@@ -274,10 +286,9 @@ def get_episodes_filtered(
         if not query or not query.strip():
             log.warning("get_episodes_filtered: mode='semantic' requires a query — returning nothing.")
             return []
-        results = search_episodes(query, k=limit)
-        if cutoff_epoch is not None:
-            results = [r for r in results if (r.get("start_time_epoch") or 0) >= cutoff_epoch]
-        return results
+        # Apply time constraints before ranking so old matches cannot crowd out recent ones.
+        where = {"start_time_epoch": {"$gte": cutoff_epoch}} if cutoff_epoch is not None else None
+        return search_episodes(query, k=limit, where=where)
 
     if mode == "by_session":
         if not session_id:
@@ -295,9 +306,9 @@ def get_episodes_filtered(
     where = {}
     if cutoff_epoch is not None:
         where = {"start_time_epoch": {"$gte": cutoff_epoch}}
-    fetch_cap = min(max(limit * 4, 20), 200)
-    raw = db.get_by_metadata(where=where, limit=fetch_cap) if hasattr(db, "get_by_metadata") else []
-    rows = [_row_from_result(r) for r in raw]
+    raw = db.get_by_metadata(where=where)
+    hidden = episode_archive_db_client.archived_ids()
+    rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0, reverse=(mode != "oldest"))
     return rows[:limit]
 
@@ -311,8 +322,9 @@ def get_episodes_by_decay_count(decay_count: int, older_than_epoch: float, limit
     if db is None:
         return []
     where = {"$and": [{"decay_count": decay_count}, {"start_time_epoch": {"$lt": older_than_epoch}}]}
-    raw = db.get_by_metadata(where=where) if hasattr(db, "get_by_metadata") else []
-    rows = [_row_from_result(r) for r in raw]
+    raw = db.get_by_metadata(where=where)
+    hidden = episode_archive_db_client.archived_ids()
+    rows = [_row_from_result(r) for r in raw if r["id"] not in hidden]
     rows.sort(key=lambda r: r.get("start_time_epoch") or 0)
     if limit is not None:
         rows = rows[:limit]
@@ -320,21 +332,9 @@ def get_episodes_by_decay_count(decay_count: int, older_than_epoch: float, limit
 
 
 def delete_episodes(ids: list[str]) -> bool:
-    """Hard delete — only ever called by the decay lifecycle immediately
-    after the rows named in `ids` have been successfully merged into a
-    new summary row."""
+    """Explicit hard delete. Consolidation uses archival instead."""
     db = _get_db()
-    if db is None:
-        return False
-    if not ids:
-        return True
-    if hasattr(db, "delete_many"):
-        return db.delete_many(ids)
-    # Fallback for a backend without batch delete
-    ok = True
-    for episode_id in ids:
-        ok = db.delete(episode_id) and ok
-    return ok
+    return db is not None and (not ids or db.delete_many(ids))
 
 
 def mark_recalled(episode_id: str) -> None:

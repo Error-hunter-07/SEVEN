@@ -19,7 +19,7 @@ State structure:
 
 import json
 
-from .summarizer import compiled_scratchpad_memory
+from .conversation_summarizer import compiled_scratchpad_memory
 
 
 class Scratchpad:
@@ -42,12 +42,60 @@ class Scratchpad:
             "execution": {
                 "active_tool": "",
                 "retry_count": 0,
-                "last_error": None
+                "last_error": None,
+                "agent_iteration": 0,
+                "task_status": "idle",
             },
             "reflection": {
                 "seven_notes": ""
             },
             "tool_outputs": {}
+        }
+
+    # Agent-loop task lifecycle. These methods keep per-task plan/progress
+    # separate from the session summary and memory-update history above.
+    def begin_task(self, goal):
+        self.state["planning"].update({
+            "current_goal": goal,
+            "subtasks": [],
+            "completed_subtasks": [],
+            "current_step": "Plan the task",
+            "next_action": "Write an ordered plan to the scratchpad before acting",
+        })
+        self.state["execution"].update({
+            "active_tool": "",
+            "retry_count": 0,
+            "last_error": None,
+            "agent_iteration": 0,
+            "task_status": "planning",
+        })
+        self.state["tool_outputs"].clear()
+
+    def record_agent_progress(self, iteration, status, action="", tool_names=(), results=()):
+        # Retain the complete bounded task trace, not just its latest status,
+        # so finalization does not erase the evidence from earlier iterations.
+        previous = self.state["tool_outputs"].get("agent_loop", {})
+        events = list(previous.get("events", [])) if isinstance(previous, dict) else []
+        events.append({
+            "iteration": iteration,
+            "status": status,
+            "action": action,
+            "tools": list(tool_names),
+            "results": [str(result)[:500] for result in results],
+        })
+        events = events[-16:]
+
+        self.state["execution"]["agent_iteration"] = iteration
+        self.state["execution"]["task_status"] = status
+        self.state["execution"]["active_tool"] = ", ".join(tool_names)
+        # Execution progress is separate from the plan's current and next steps.
+        self.state["tool_outputs"]["agent_loop"] = {
+            "iteration": iteration,
+            "status": status,
+            "action": action,
+            "tools": list(tool_names),
+            "results": [str(result)[:500] for result in results],
+            "events": events,
         }
 
     # Planning methods
@@ -97,7 +145,7 @@ class Scratchpad:
         return self.state["reflection"]["seven_notes"]
 
     def add_conversation_summary(self, summary):
-        self.summary += summary + "\n"
+        self.summary = (self.summary + summary + "\n")[-4000:]
 
     def get_conversation_summary(self):
         return self.summary
@@ -110,7 +158,7 @@ class Scratchpad:
         return self.state["execution"]["active_tool"]
 
     def add_tool_output(self, tool_name, output):
-        self.state["tool_outputs"][tool_name] = output
+        self.state["tool_outputs"][tool_name] = str(output)[:2000]
 
     def get_tool_outputs(self):
         return self.state["tool_outputs"]
@@ -160,11 +208,15 @@ class Scratchpad:
         self._initialize()
 
 
+from contextvars import ContextVar
+
 scratchpad = Scratchpad()
+active_pad = ContextVar("active_pad", default=scratchpad)
 
 
 def get_compiled_memory():
-    return compiled_scratchpad_memory(
+    scratchpad = active_pad.get()
+    return "\n".join(scratchpad.retrieved_memories)[-4000:] + "\n" + compiled_scratchpad_memory(
         # Planning
         current_goal=scratchpad.get_current_goal(),
         subtasks=scratchpad.get_subtasks(),

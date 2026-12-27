@@ -48,7 +48,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-import Database.kg_db_client as kg
+from KnowledgeGraph.keyword_extractor import extract_keywords
+import Database.knowledge_graph.kg_db_client as kg
 from GlobalHelpers.logger import get_logger
 from KnowledgeGraph.constants import MIN_ENTITY_CONFIDENCE, MERGE_CONFIDENCE_THRESHOLD
 from KnowledgeGraph.entity_extractor import ExtractedEntity, ExtractionResult
@@ -87,7 +88,7 @@ def _keyword_score(entity, node):
     Compute Jaccard similarity between the entity's extracted keywords
     and the node's stored keywords. Returns 0.0 if either set is empty.
     """
-    ek = set(kg._extract_keywords(entity.name, entity.heading))
+    ek = set(extract_keywords(entity.name, entity.heading))
     if not ek:
         return 0.0
     nk = set(kg.get_keywords_for_node(node["id"]))
@@ -108,7 +109,7 @@ def _best_keyword_match(entity):
 
     Returns (node, score) or None if no match is close enough.
     """
-    keywords = kg._extract_keywords(entity.name, entity.heading)
+    keywords = extract_keywords(entity.name, entity.heading)
     if not keywords:
         return None
 
@@ -123,6 +124,8 @@ def _best_keyword_match(entity):
 
     best_node, best_score = None, 0.0
     for node in candidates.values():
+        if node["type"].casefold() != entity.type.casefold():
+            continue
         score = _keyword_score(entity, node)
         if score > best_score:
             best_score = score
@@ -152,7 +155,7 @@ def _apply_side_effects(entity, node, is_new):
 
 # Internal: resolve a single entity
 
-def _resolve_one(entity):
+def _resolve_one(entity, planned_node_id=None):
     """
     Resolve a single ExtractedEntity against the graph using the matching
     cascade. Returns a ResolutionResult with the match outcome.
@@ -171,7 +174,7 @@ def _resolve_one(entity):
 
     # 1. Exact name match
     node = kg.get_node_by_name(entity.name)
-    if node:
+    if node and node["type"].casefold() == entity.type.casefold():
         _apply_side_effects(entity, node, False)
         return ResolutionResult(
             entity=entity, node_id=node["id"], is_new=False,
@@ -181,7 +184,7 @@ def _resolve_one(entity):
 
     # 2. Self-alias match (entity name is already an alias of a node)
     node = kg.get_node_by_alias(entity.name)
-    if node:
+    if node and node["type"].casefold() == entity.type.casefold():
         _apply_side_effects(entity, node, False)
         return ResolutionResult(
             entity=entity, node_id=node["id"], is_new=False,
@@ -192,7 +195,7 @@ def _resolve_one(entity):
     # 3. Alias-list match (one of entity's aliases matches a node's alias)
     for alias in entity.aliases:
         node = kg.get_node_by_alias(alias)
-        if node:
+        if node and node["type"].casefold() == entity.type.casefold():
             _apply_side_effects(entity, node, False)
             return ResolutionResult(
                 entity=entity, node_id=node["id"], is_new=False,
@@ -202,7 +205,7 @@ def _resolve_one(entity):
 
     # 4. Keyword match (Jaccard similarity above threshold)
     kw_match = _best_keyword_match(entity)
-    if kw_match:
+    if kw_match and kw_match[0]["type"].casefold() == entity.type.casefold():
         node, score = kw_match
         _apply_side_effects(entity, node, False)
         kg.add_alias(node["id"], entity.name)
@@ -219,11 +222,12 @@ def _resolve_one(entity):
         heading=entity.heading,
         confidence=entity.confidence,
         importance=min(entity.confidence, 0.6),
+        node_id=planned_node_id,
     )
     if not new_id:
         # Race condition: another process may have created the node
         existing = kg.get_node_by_name(entity.name)
-        if existing:
+        if existing and existing["type"].casefold() == entity.type.casefold():
             _apply_side_effects(entity, existing, False)
             return ResolutionResult(
                 entity=entity, node_id=existing["id"], is_new=False,
@@ -249,7 +253,7 @@ def _resolve_one(entity):
 
 # Public API
 
-def resolve_entities(extraction: ExtractionResult) -> list[ResolutionResult]:
+def resolve_entities(extraction: ExtractionResult, planned_node_ids=None, strict=False) -> list[ResolutionResult]:
     """
     Resolve all entities from an ExtractionResult against the Knowledge Graph.
 
@@ -270,11 +274,19 @@ def resolve_entities(extraction: ExtractionResult) -> list[ResolutionResult]:
     results = []
     for entity in extraction.entities:
         try:
-            results.append(_resolve_one(entity))
+            result = _resolve_one(entity, (planned_node_ids or {}).get(entity.name))
+            # Low-confidence entities are intentionally skipped. A missing
+            # node for an eligible entity indicates a failed write and must
+            # abort an atomic sleep operation.
+            if strict and not result.node_id and entity.confidence >= MIN_ENTITY_CONFIDENCE:
+                raise RuntimeError(f"Could not resolve entity {entity.name!r}")
+            results.append(result)
         except Exception:
             log.exception(
                 "resolve_entities: error on entity=%r", entity.name,
             )
+            if strict:
+                raise
             results.append(ResolutionResult(
                 entity=entity, node_id="", is_new=False,
                 match_method="skipped", match_confidence=0.0,

@@ -22,7 +22,9 @@ log = get_logger(__name__)
 
 PORT = 8081
 CTX_SIZE = 32768
-GPU_LAYERS = 20
+# Keep the model layers on the GPU together. A partial CPU/GPU split at 20
+# layers triggers a llama.cpp CUDA scheduler assertion with this model.
+GPU_LAYERS = 999
 
 
 def get_or_create() -> ProcessManager:

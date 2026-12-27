@@ -12,7 +12,7 @@ Context assembly order (matters for prompt position):
 from MemoryManagement.shortterm_memory import scratchpad
 
 # FIX 2: import the singleton, don't create a new instance
-from MemoryManagement.semantic_memory.semantic_memory import semantic_memory
+from MemoryManagement.semantic_memory.semantic_memory_store import semantic_memory
 
 
 def get_retrieved_context(query: str = "") -> str:
