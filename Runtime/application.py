@@ -18,14 +18,14 @@ log = get_logger(__name__)
 
 
 @contextmanager
-def application():
+def application(*, require_chroma=False):
     """Keep both model servers available until the last session flush."""
-    with exclusive_owner(), _running_application() as service:
+    with exclusive_owner(), _running_application(require_chroma=require_chroma) as service:
         yield service
 
 
 @contextmanager
-def _running_application():
+def _running_application(*, require_chroma=False):
     configure_logging()
     local_db.initialize()
     chroma_db.start()
@@ -35,6 +35,8 @@ def _running_application():
             semantic_memory.attach_backend(chroma_db.semantic_memory_db)
             semantic_memory.recover()
             semantic_memory_lifecycle.start(chroma_db.semantic_memory_db)
+        elif require_chroma:
+            raise RuntimeError("Desktop startup requires both Chroma collections")
         else:
             log.warning("Vector storage unavailable. Memory jobs may need a retry.")
 
