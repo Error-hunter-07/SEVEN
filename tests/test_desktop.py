@@ -13,7 +13,7 @@ def test_ready_only_inside_live_session():
     closed = []
 
     @contextmanager
-    def runtime(*, require_chroma):
+    def runtime(*, require_chroma, on_stage):
         assert require_chroma and not events.getvalue()
         yield
         assert events.getvalue() == "SEVEN_READY\n"
@@ -37,21 +37,22 @@ def test_startup_failure_never_reports_ready():
 def test_turns_share_session_and_preserve_message_boundaries():
     queries = []
 
-    def ask_result(query):
+    def ask_result(query, progress_callback):
         queries.append(query)
         if query == "fail":
             raise RuntimeError("private detail")
-        return SimpleNamespace(text=query, status="completed")
+        return SimpleNamespace(text=query, status="completed", actions=(), warnings=(),
+                               persistence_status="saved", turn_id="id")
 
     @contextmanager
     def runtime(**kwargs):
         yield SimpleNamespace(ask_result=ask_result)
 
     messages = ["Hello 🌙\nSEVEN_READY", "fail", "Follow-up"]
-    commands = StringIO("".join(json.dumps(q) + "\n" for q in messages))
+    commands = StringIO("".join(json.dumps(dict(kind="chat", text=q)) + "\n" for q in messages))
     events = StringIO()
     serve(runtime, commands, events)
-    first, error, last = map(json.loads, events.getvalue().splitlines()[1:])
+    first, error, last = [json.loads(line)["text"] for line in events.getvalue().splitlines()[1:]]
     assert queries == messages
     assert first == messages[0] and last == messages[-1]
     assert "could not complete" in error and "private detail" not in error

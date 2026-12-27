@@ -18,19 +18,23 @@ log = get_logger(__name__)
 
 
 @contextmanager
-def application(*, require_chroma=False):
+def application(*, require_chroma=False, on_stage=None):
     """Keep both model servers available until the last session flush."""
-    with exclusive_owner(), _running_application(require_chroma=require_chroma) as service:
+    with exclusive_owner(), _running_application(require_chroma=require_chroma, on_stage=on_stage) as service:
         yield service
 
 
 @contextmanager
-def _running_application(*, require_chroma=False):
+def _running_application(*, require_chroma=False, on_stage=None):
+    stage = on_stage or (lambda _: None)
     configure_logging()
+    stage("Opening local storage")
     local_db.initialize()
     chroma_db.start()
+    stage("Loading language models")
     main = process_manager.bootstrap_all_models()
     try:
+        stage("Preparing memory")
         if chroma_db.wait_for_chroma(timeout=120):
             semantic_memory.attach_backend(chroma_db.semantic_memory_db)
             semantic_memory.recover()
@@ -45,6 +49,7 @@ def _running_application(*, require_chroma=False):
         chunk_summary_worker.start()
         reflection_worker.start()
         chunk_summary_worker.flush_and_wait(timeout=5)
+        stage("Starting session")
         service = AgentTurnService(generate_universal_session_id())
         with service.context.bind():
             handler = on_session_start(service.session_id)

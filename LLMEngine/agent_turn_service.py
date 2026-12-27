@@ -75,6 +75,12 @@ class AgentTurnService:
                 for call, value in zip(calls, results.values(), strict=True):
                     outcome = json.loads(value)
                     identity = signature(call)
+                    if progress:
+                        name = call.get("tool") or call["function"]["name"]
+                        try:
+                            progress(AgentProgress(0, "receipt", outcome["status"], (name,)))
+                        except Exception:
+                            log.exception("Progress callback failed")
                     if outcome["status"] == "succeeded":
                         denied.pop(identity, None)
                     elif outcome.get("error_code") == "DENIED":
@@ -155,6 +161,14 @@ class AgentTurnService:
         # CHANGED: Keep the query separate from retrieved memory in history.
         # The request budgeter attaches the memory that fits each iteration.
         self.context.pad.begin_task(query)
+        def stage(status):
+            if progress_callback:
+                try:
+                    progress_callback(AgentProgress(0, status))
+                except Exception:
+                    log.exception("Progress callback failed")
+
+        stage("retrieving")
         dynamic_context = prompt_builder.build_dynamic_context(query)
         user_message = {"role": "user", "content": query}
 
@@ -181,6 +195,7 @@ class AgentTurnService:
         request_messages = history_manager.get_trimmed_history(self.context.messages) + [user_message]
 
         def complete(messages, **kwargs):
+            stage("generating")
             return self.complete(messages, memory_context=dynamic_context,
                                  current_index=len(request_messages) - 1, **kwargs)
 

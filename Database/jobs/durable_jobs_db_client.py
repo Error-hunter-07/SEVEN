@@ -147,3 +147,8 @@ def created_at(job_id):
     row = local_db.get_connection().execute(
         "SELECT created FROM durable_jobs WHERE id=?", (job_id,)).fetchone()
     return row[0] if row else None
+
+
+def running_count():
+    return local_db.get_connection().execute(
+        "SELECT COUNT(*) FROM durable_jobs WHERE state='running'").fetchone()[0]
