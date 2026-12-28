@@ -6,6 +6,8 @@ enum Phase {
     Idle,
     Starting,
     Listening,
+    Speech,
+    Decoding,
     Preparing,
     Speaking,
     Finishing,
@@ -16,7 +18,9 @@ impl Phase {
         match self {
             Self::Idle => "",
             Self::Starting => "Starting mic",
-            Self::Listening => "Listening",
+            Self::Listening => "Listening…",
+            Self::Speech => "Speech detected",
+            Self::Decoding => "Transcribing…",
             Self::Preparing => "Preparing audio",
             Self::Speaking => "Speaking",
             Self::Finishing => "Finishing",
@@ -28,6 +32,8 @@ impl Phase {
 pub(super) struct Voice {
     sender: Option<async_channel::Sender<Value>>,
     state: Phase,
+    level: u64,
+    pub(super) dictated: bool,
     queued_reply: Option<String>,
     pub(super) auto: bool,
     pub(super) notice: String,
@@ -37,7 +43,7 @@ impl Voice {
     pub(super) fn listening(&self) -> bool {
         matches!(
             self.state,
-            Phase::Starting | Phase::Listening | Phase::Finishing
+            Phase::Starting | Phase::Listening | Phase::Speech | Phase::Decoding | Phase::Finishing
         )
     }
     pub(super) fn stop(&mut self) {
@@ -79,6 +85,11 @@ impl Chat {
                     .update_in(cx, |this, window, cx| {
                         match field(&event, "state") {
                             "phrase" => {
+                                if this.voice.state != Phase::Finishing {
+                                    this.voice.state = Phase::Listening;
+                                }
+                                this.voice.dictated = true;
+                                this.voice.notice.clear();
                                 let phrase = field(&event, "text");
                                 // Re-read the draft for every segment so typing during
                                 // recognition never gets overwritten by stale text.
@@ -94,12 +105,33 @@ impl Chat {
                             "listening" if this.voice.state != Phase::Finishing => {
                                 this.voice.state = Phase::Listening
                             }
+                            "level" => {
+                                this.voice.level = field(&event, "text").parse().unwrap_or(0);
+                            }
+                            "speech" if this.voice.state != Phase::Finishing => {
+                                this.voice.notice.clear();
+                                this.voice.state = Phase::Speech;
+                            }
+                            "transcribing" => {
+                                this.voice.notice.clear();
+                                if this.voice.state != Phase::Finishing {
+                                    this.voice.state = Phase::Decoding;
+                                }
+                            }
+                            "quiet" => this.voice.notice = "Mic silent · check mute".into(),
+                            "unclear" => {
+                                this.voice.notice = "Didn't catch that. Try again.".into();
+                                if this.voice.state != Phase::Finishing {
+                                    this.voice.state = Phase::Listening;
+                                }
+                            }
                             "speaking" if this.voice.state != Phase::Finishing => {
                                 this.voice.state = Phase::Speaking
                             }
                             "error" => this.voice.notice = field(&event, "text").to_owned(),
                             "idle" => {
                                 this.voice.state = Phase::Idle;
+                                this.voice.level = 0;
                                 if let Some(text) = this.voice.queued_reply.take() {
                                     this.voice.speak(&text);
                                 }
@@ -126,8 +158,36 @@ impl Chat {
 
     pub(super) fn mic(&self, cx: &Context<Self>) -> Stateful<Div> {
         let active = self.voice.state != Phase::Idle;
-        chip("mic", if active { "Stop" } else { "Mic" })
-            .when(active, |d| d.text_color(rgb(0xff966a)))
+        let enabled = active || (!self.offline && !self.pending);
+        div()
+            .id("mic")
+            .size(px(32.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .aria_label(if active {
+                "Stop voice"
+            } else {
+                "Start dictation"
+            })
+            .when(enabled, |d| {
+                d.cursor_pointer().hover(|d| d.bg(rgb(0x45474d)))
+            })
+            .when(!enabled, |d| d.opacity(0.4))
+            .when(active, |d| {
+                d.bg(rgb(0x542e24))
+                    .child(div().size(px(12.)).rounded(px(3.)).bg(rgb(ACCENT)))
+            })
+            .when(!active, |d| {
+                d.child(
+                    svg()
+                        .data(include_bytes!("../../assets/mic.svg"))
+                        .size(px(20.))
+                        .text_color(rgb(0xf1f2f4)),
+                )
+            })
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.voice.state != Phase::Idle {
                     this.voice.stop();
@@ -137,6 +197,7 @@ impl Chat {
                     }
                     this.connect_voice(window, cx);
                     this.voice.notice.clear();
+                    this.voice.dictated = false;
                     this.voice.state = Phase::Starting;
                     let _ = this
                         .voice
@@ -150,10 +211,13 @@ impl Chat {
     }
 
     pub(super) fn voice_controls(&self, cx: &Context<Self>) -> impl IntoElement {
-        let status = if self.voice.notice.is_empty() {
-            self.voice.state.label()
-        } else {
-            &self.voice.notice
+        let status = match self.voice.state {
+            _ if !self.voice.notice.is_empty() => self.voice.notice.as_str(),
+            Phase::Listening if self.voice.dictated => "Stop, then Enter to send",
+            Phase::Idle if self.voice.dictated && !self.input.read(cx).value().is_empty() => {
+                "Press Enter to send"
+            }
+            phase => phase.label(),
         };
         div()
             .w_full()
@@ -186,7 +250,10 @@ impl Chat {
                 })),
             )
             .when(
-                !self.messages.is_empty() && !self.pending && self.voice.state == Phase::Idle,
+                !self.messages.is_empty()
+                    && !self.pending
+                    && self.voice.state == Phase::Idle
+                    && (!self.companion.floating || status.is_empty()),
                 |d| {
                     d.child(chip("read", "Read aloud").on_click(cx.listener(
                         |this, _, window, cx| {
@@ -199,6 +266,33 @@ impl Chat {
                     )))
                 },
             )
-            .child(div().flex_1().child(status.to_owned()))
+            .when(self.voice.listening(), |d| {
+                d.child(
+                    div().flex().items_center().gap(px(2.)).children(
+                        [6., 10., 16., 10., 6.]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, h)| {
+                                div().w(px(3.)).h(px(h)).rounded_full().bg(rgb(
+                                    if i < self.voice.level as usize {
+                                        ACCENT
+                                    } else {
+                                        0x585c64
+                                    },
+                                ))
+                            }),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .text_color(rgb(if self.voice.listening() {
+                        0xffad84
+                    } else {
+                        0xd3d5dc
+                    }))
+                    .child(status.to_owned()),
+            )
     }
 }

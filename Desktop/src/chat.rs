@@ -182,6 +182,8 @@ impl Chat {
         }
         // Interrupt the previous reply before starting another turn.
         self.voice.stop();
+        self.voice.dictated = false;
+        self.voice.notice.clear();
         self.messages.push(Message::new(true, json!({"text":text})));
         self.panel = "";
         self.pending = true;
