@@ -17,7 +17,6 @@ def main():
 
     def run(command):
         try:
-            from . import audio, models
             if command["kind"] == "listen":
                 audio.listen(models.recognizer(), models.detector(), stop, emit)
             elif command["kind"] == "speak":
@@ -40,6 +39,17 @@ def main():
                 continue
             if worker:
                 worker.join()
+            # On Windows a DLL import on another thread can deadlock with
+            # a blocking stdin read. Load native bindings on this thread
+            # before starting the first job. Model weights stay lazy.
+            try:
+                from . import audio, models
+                import sherpa_onnx  # noqa: F401
+                import sounddevice  # noqa: F401
+            except (ImportError, OSError):
+                emit("error", "Run Voice/setup.ps1 to install voice")
+                emit("idle")
+                continue
             stop.clear()
             worker = Thread(target=run, args=(command,))
             worker.start()
