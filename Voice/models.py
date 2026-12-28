@@ -1,5 +1,5 @@
 """CPU-only, lazy Sherpa providers. No downloads during app startup."""
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / ".cache" / "voice"
@@ -15,9 +15,12 @@ def asset(folder, name):
 
 
 class Qwen:
-    def __init__(self):
+    # Start capture immediately. Load the decoder on the first speech segment
+    # while PortAudio continues buffering the microphone.
+    @cached_property
+    def engine(self):
         import sherpa_onnx as sherpa
-        self.engine = sherpa.OfflineRecognizer.from_qwen3_asr(
+        return sherpa.OfflineRecognizer.from_qwen3_asr(
             conv_frontend=asset(ASR, "conv_frontend.onnx"),
             encoder=asset(ASR, "encoder.int8.onnx"),
             decoder=asset(ASR, "decoder.int8.onnx"),

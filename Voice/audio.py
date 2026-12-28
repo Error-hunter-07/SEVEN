@@ -6,19 +6,33 @@ from .interfaces import Recognizer, Synthesizer
 from .text import chunks
 
 
-def transcribe(frames, vad, model: Recognizer):
+def transcribe(frames, vad, model: Recognizer, emit=None):
     def drain():
         while not vad.empty():
             samples = vad.front.samples
             vad.pop()
+            if emit:
+                emit("transcribing")
             if text := model.transcribe(samples):
                 yield text
+            elif emit:
+                emit("unclear")
 
+    detected = False
     for frame in frames:
         vad.accept_waveform(frame)
+        if emit:
+            speaking = vad.is_speech_detected()
+            if speaking and not detected:
+                emit("speech")
+            detected = speaking
         yield from drain()
     vad.flush()
     yield from drain()
+
+
+class MicrophoneError(Exception):
+    """A device failure with a user-facing recovery hint."""
 
 
 def listen(model, vad, stop, emit):
@@ -37,23 +51,53 @@ def listen(model, vad, stop, emit):
             overflow.set()
             raise sd.CallbackStop
 
+    peak = 0.0
+
     def consume():
+        nonlocal peak
+        level = 0.0
+        count = 0
+        timeouts = 0
         while not stop.is_set() or not frames.empty():
             if overflow.is_set():
                 raise BufferError
             try:
-                yield frames.get(timeout=0.1)
+                frame = frames.get(timeout=0.1)
             except Empty:
-                if not stream.active:
+                if stop.is_set():
                     break
+                timeouts += 1
+                if not stream.active or timeouts >= 30:
+                    raise MicrophoneError("No input. Check your default mic.")
+                continue
+            timeouts = 0
+            level = max(level, float(abs(frame).max()))
+            peak = max(peak, level)
+            count += 1
+            # Four 32 ms frames per update. Never send raw audio to GPUI.
+            if count % 4 == 0:
+                emit("level", str(min(5, round(level ** 0.5 * 12))))
+                level = 0.0
+            if count == 96 and peak < 0.001:
+                emit("quiet")
+            yield frame
 
     if stop.is_set():
         return
-    with sd.InputStream(samplerate=16000, channels=1, dtype="float32",
-                        blocksize=512, callback=capture) as stream:
+    received = False
+    try:
+        stream = sd.InputStream(samplerate=16000, channels=1, dtype="float32",
+                                blocksize=512, callback=capture)
+    except sd.PortAudioError as exc:
+        raise MicrophoneError("Can't open mic. Check Windows input settings.") from exc
+    with stream:
         emit("listening")
-        for phrase in transcribe(consume(), vad, model):
+        for phrase in transcribe(consume(), vad, model, emit):
+            received = True
             emit("phrase", phrase)
+    if not received:
+        emit("error", "Mic silent. Check mute and input." if peak < 0.001
+             else "No speech recognized. Try again.")
 
 
 def speak(model: Synthesizer, text, stop, emit):

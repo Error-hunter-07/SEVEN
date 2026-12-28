@@ -18,9 +18,10 @@ Look for “New Delhi” and “मौसम” in the output. The app can run o
 
 ## Using voice
 
-- Choose **Mic** in either window. Wait for **Listening** before speaking.
+- Select the **microphone icon** in either window. Wait for **Listening** before speaking.
+  The meter shows incoming sound. If it stays flat, check the Windows default input and mute setting.
   The compact bar expands automatically. Pause between phrases to see text appear.
-- Choose **Stop** and wait for the final segment. Edit the draft and press Enter to send.
+- Select the **stop square** and wait for the final segment. Edit the draft and press Enter to send.
   No recording is saved by the voice worker. Submitted text follows normal chat persistence.
 - **Audio on** enables automatic playback of future replies for this session.
   **Read aloud** plays the latest reply once. **Stop** interrupts playback.
@@ -33,8 +34,9 @@ Look for “New Delhi” and “मौसम” in the output. The app can run o
 
 GPUI starts `python -u -m Voice` on demand. Its JSON lines pipe is separate from the
 agent session. Commands are `listen`, `speak` with a text field, and `stop`. Events
-carry a state of `listening`, `phrase`, `speaking`, `error` or `idle`. Only phrase and
-error events use the text field. A single active job prevents the microphone from
+carry a state of `listening`, `level`, `quiet`, `speech`, `transcribing`, `unclear`, `phrase`,
+`speaking`, `error` or `idle`. The text field carries a meter level, a recognized
+phrase or an error. A single active job prevents the microphone from
 transcribing SEVEN's own playback. Closing the pipe requests shutdown.
 
 - `interfaces.py` defines the recognizer and synthesizer contracts. `models.py` caches

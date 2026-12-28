@@ -16,6 +16,12 @@ def test_language_switches_and_markdown():
     assert all(len(part) <= 150 for _, part in chunks("नमस्ते " * 90))
 
 
+def test_spoken_cache_alias_only_changes_whole_words():
+    assert list(chunks("Clear the Cache and cacheable files.")) == [
+        ("en", "Clear the cash and cacheable files.")
+    ]
+
+
 class Detector:
     """Hold the last frame until the caller flushes."""
     front = None
@@ -24,6 +30,9 @@ class Detector:
     def accept_waveform(self, frame):
         self.front = self.pending
         self.pending = SimpleNamespace(samples=frame)
+
+    def is_speech_detected(self):
+        return True
 
     def empty(self):
         return self.front is None
@@ -57,7 +66,37 @@ def test_capture_preserves_order_and_flushes_on_stop(monkeypatch):
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(InputStream=Input))
     model = SimpleNamespace(transcribe=lambda data: str(int(data[0])))
     listen(model, Detector(), stop, lambda *event: events.append(event))
-    assert events == [("listening",), ("phrase", "1"), ("phrase", "2")]
+    assert events == [
+        ("listening",), ("speech",), ("transcribing",), ("phrase", "1"),
+        ("transcribing",), ("phrase", "2"),
+    ]
+
+
+def test_silent_mic_gives_feedback(monkeypatch):
+    stop = Event()
+    events = []
+
+    class SilentInput:
+        def __init__(self, callback, **kwargs):
+            self.callback = callback
+
+        def __enter__(self):
+            frame = np.zeros((512, 1), dtype=np.float32)
+            for _ in range(96):
+                self.callback(frame, 512, None, SimpleNamespace(input_overflow=False))
+            stop.set()
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(InputStream=SilentInput))
+    vad = SimpleNamespace(accept_waveform=lambda frame: None, empty=lambda: True,
+                          is_speech_detected=lambda: False, flush=lambda: None)
+    listen(None, vad, stop, lambda *event: events.append(event))
+    assert events.count(("level", "0")) == 24
+    assert ("quiet",) in events
+    assert events[-1] == ("error", "Mic silent. Check mute and input.")
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -137,6 +176,7 @@ main()
                 send("listen")
                 assert receive() == "listening"
                 send("stop")
+                assert receive() == "error"  # No frames arrived before Stop.
                 assert receive() == "idle"
             proc.stdin.close()
             assert proc.wait(timeout=5) == 0

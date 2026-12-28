@@ -7,6 +7,8 @@ def chunks(text):
     text = re.sub(r"\x60{3}[\s\S]*?(?:\x60{3}|$)", " ", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"https?://\S+|[*#_\x60>]", " ", text)
+    # Pronunciation aliases apply only to spoken prose.
+    text = re.sub(r"\bcache\b", "cash", text, flags=re.IGNORECASE)
     for sentence in re.split(r"(?<=[.!?।])\s+|\n+", text):
         for part in textwrap.wrap(sentence.strip(), width=150):
             # A language tag applies to a whole synthesis call. Split at

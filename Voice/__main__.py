@@ -23,6 +23,8 @@ def main():
                 audio.speak(models.synthesizer(), command["text"], stop, emit)
         except (ImportError, FileNotFoundError):
             emit("error", "Run Voice/setup.ps1 to install voice")
+        except audio.MicrophoneError as exc:
+            emit("error", str(exc))
         except BufferError:
             emit("error", "Audio overrun. Check your draft.")
         except Exception:
