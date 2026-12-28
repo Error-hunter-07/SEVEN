@@ -52,8 +52,8 @@ class Supertonic:
         import numpy as np
         import sherpa_onnx as sherpa
         config = sherpa.GenerationConfig()
-        config.num_steps = 5
-        config.extra["lang"] = language
+        config.num_steps = 8
+        config.extra = {"lang": language}  # The binding returns a copy on read.
         return np.asarray(self.engine.generate(text, config).samples, dtype=np.float32)
 
 
