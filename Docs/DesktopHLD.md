@@ -9,7 +9,8 @@ A user launches one desktop application, waits for local models and memory to be
 | Status | Meaning | Scope |
 |---|---|---|
 | Implemented | Present in the current source | Windows splash, session startup, Markdown chat, compact companion, progress events, tool receipts and activity controls, one outstanding turn, shutdown on pipe closure |
-| Planned | Intended product capability | Streaming, conversation history, permission prompts, memory review and graph exploration |
+| Implemented | Optional local voice | Hindi and English phrase dictation, input meter and interruptible spoken replies |
+| Planned | Intended product capability | Agent token streaming, conversation history, permission prompts, memory review and graph exploration |
 | Proposed | Engineering choice awaiting validation | JSON-RPC 2.0, module layout, performance budgets and distribution strategy |
 
 The CLI stays available. Both entry points use the same Python services. A desktop session and a CLI session cannot concurrently own the same SQLite directory.
@@ -41,6 +42,8 @@ flowchart TB
         Jobs --> Memory
     end
     Bridge <-->|Private stdin and stdout| Adapter
+    Bridge <-->|Separate voice pipe| Voice["Optional Python voice worker"]
+    Voice <--> Audio["Default microphone and speakers"]
     CLI["Alternative CLI entry"] --> Runtime
     Agent --> Models["Local llama.cpp servers"]
     Jobs --> Models
@@ -50,7 +53,7 @@ flowchart TB
     Agent --> SQL
 ```
 
-The desktop launches one Python child. Additional windows should share that session. The IPC link requires no HTTP listener. Python still uses local model servers. The diagram shows logical responsibilities, including view state that currently lives inside individual GPUI entities.
+The desktop launches one Python assistant session. Both chat layouts share it. A separate [voice worker](VoiceArchitecture.md) starts on demand and owns audio devices and speech models. Only the assistant session owns the memory stores. Neither pipe requires an HTTP listener. Python still uses local model servers.
 
 ## 3. Technology choices
 
@@ -224,4 +227,4 @@ Basic shell, IPC and chat capabilities already exist. Phase numbers organize the
 
 ## 17. Extension points
 
-Voice input can submit the same typed turn command. A tray or floating view can subscribe to the session state. Tool extensions should register with Python policies and expose display metadata to Rust. A future multi-client service would require a separate decision covering authentication, ownership and reconnection.
+Dictation appends text to the shared composer. The user reviews and submits it through the same command as typed chat. Tool extensions should register with Python policies and expose display metadata to Rust. A future multi-client service would require a separate decision covering authentication, ownership and reconnection.

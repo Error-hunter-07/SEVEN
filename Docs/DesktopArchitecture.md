@@ -4,6 +4,8 @@ This guide describes the current Windows development build. See the [desktop HLD
 
 ## Launch on Windows
 
+For optional Hindi and English dictation and spoken replies, see [Local voice](VoiceArchitecture.md). The voice worker uses a separate pipe and starts on demand.
+
 1. Follow [setup](../setup.md) to prepare Python 3.13, the repository `.venv`, model paths and embedding cache. The initial embedding download requires explicit opt-in. Both Chroma collections must initialize.
 2. Install stable Rust for MSVC, Visual Studio 2022 C++ Build Tools, the Windows SDK and CMake.
 3. Close any CLI or desktop session using the same SQLite data directory.

@@ -6,6 +6,9 @@ Set `SEVEN_DISPLAY_NAME` to override the greeting's default Windows profile fold
 
 ## Controls
 
+For optional Hindi and English dictation and spoken replies, see the
+[local voice setup and controls](../Voice/README.md).
+
 - Enter sends one message. Shift + Enter inserts a newline. Type the next draft while waiting.
 - Float turns the same window into a 360 × 60 prompt bar. Drag the logo to move it.
   The down chevron opens a 360 × 324 panel with Memory, Tools, Activity and the latest

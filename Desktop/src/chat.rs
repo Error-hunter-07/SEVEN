@@ -1,4 +1,5 @@
 mod quick;
+mod voice;
 use crate::companion::Companion;
 use crate::{backend::Session, controls::*, messages::*};
 use gpui_kit::{
@@ -31,6 +32,7 @@ pub fn open(session: Session, cx: &mut App) -> impl Future<Output = bool> + use<
 }
 
 pub struct Chat {
+    voice: voice::Voice,
     input: Entity<TextareaState>,
     send: async_channel::Sender<Value>,
     pub messages: Vec<Message>,
@@ -81,6 +83,7 @@ impl Chat {
             }
             let _ = view.update(cx, |this, cx| {
                 this.offline = true;
+                this.voice = voice::Voice::default();
                 this.pending = false;
                 this.busy = false;
                 cx.notify();
@@ -106,6 +109,7 @@ impl Chat {
         .detach();
         Self {
             input,
+            voice: voice::Voice::default(),
             send: session.send,
             messages: vec![],
             pending: false,
@@ -149,6 +153,9 @@ impl Chat {
             "reply" => {
                 self.pending = false;
                 let follow = self.at_end();
+                if self.voice.auto {
+                    self.voice.speak(field(&event, "text"));
+                }
                 self.messages.push(Message::new(false, event));
                 if follow {
                     self.scroll.scroll_to_bottom();
@@ -163,7 +170,7 @@ impl Chat {
     }
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
-        if self.pending || self.offline || self.busy || text.is_empty() {
+        if self.voice.listening() || self.pending || self.offline || self.busy || text.is_empty() {
             return;
         }
         if self
@@ -173,6 +180,10 @@ impl Chat {
         {
             return;
         }
+        // Interrupt the previous reply before starting another turn.
+        self.voice.stop();
+        self.voice.dictated = false;
+        self.voice.notice.clear();
         self.messages.push(Message::new(true, json!({"text":text})));
         self.panel = "";
         self.pending = true;
@@ -317,7 +328,8 @@ impl Render for Chat {
         }
         let small = window.bounds().size.width < px(600.) || window.bounds().size.height < px(520.);
         let empty = self.messages.is_empty();
-        let active = !self.pending
+        let active = !self.voice.listening()
+            && !self.pending
             && !self.offline
             && !self.busy
             && !self.input.read(cx).value().trim().is_empty();
@@ -395,6 +407,7 @@ impl Render for Chat {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle("Tools", cx))),
                     )
                     .child(div().flex_1())
+                    .child(self.mic(cx))
                     .child(
                         div()
                             .id("send")
@@ -466,21 +479,24 @@ impl Render for Chat {
                 )
             });
         }
-        content = content.child(composer).when(!small, |d| {
-            d.child(
-                div()
-                    .mt_2()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child(if self.offline {
-                        "Session ended. Restart SEVEN to reconnect."
-                    } else if empty {
-                        "Everything runs on your device."
-                    } else {
-                        "Enter to send    ·    Shift + Enter for a new line"
-                    }),
-            )
-        });
+        content = content
+            .child(composer)
+            .child(self.voice_controls(cx))
+            .when(!small, |d| {
+                d.child(
+                    div()
+                        .mt_2()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(if self.offline {
+                            "Session ended. Restart SEVEN to reconnect."
+                        } else if empty {
+                            "Everything runs on your device."
+                        } else {
+                            "Enter to send    ·    Shift + Enter for a new line"
+                        }),
+                )
+            });
         div()
             .relative()
             .size_full()

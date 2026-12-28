@@ -15,6 +15,9 @@ pub struct Message {
     created: Instant,
 }
 impl Message {
+    pub fn text(&self) -> &str {
+        field(&self.data, "text")
+    }
     pub fn new(user: bool, data: Value) -> Self {
         Self {
             user,

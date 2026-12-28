@@ -32,7 +32,8 @@ impl Chat {
 
     pub(super) fn quick(&self, window: &mut Window, cx: &Context<Self>) -> impl IntoElement {
         let open = self.companion.expanded;
-        let active = !self.pending
+        let active = !self.voice.listening()
+            && !self.pending
             && !self.busy
             && !self.offline
             && !self.input.read(cx).value().trim().is_empty();
@@ -62,6 +63,7 @@ impl Chat {
                         .aria_label("Ask SEVEN"),
                 ),
             )
+            .child(self.mic(cx))
             .child(
                 div()
                     .id("quick-send")
@@ -180,7 +182,10 @@ impl Chat {
                         ),
                 );
             }
-            root = root.child(tools).child(result);
+            root = root
+                .child(tools)
+                .child(result)
+                .child(self.voice_controls(cx));
         }
         root.when(!self.panel.is_empty(), |d| d.child(self.panel(cx)))
     }
