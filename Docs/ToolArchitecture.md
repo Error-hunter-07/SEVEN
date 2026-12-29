@@ -52,6 +52,14 @@ Native call IDs are treated as opaque identifiers. Tool results are returned in 
 | `read_clipboard` | Read up to 1,200 text characters into chat with explicit consent |
 | `write_clipboard` | Replace clipboard text, up to 512 characters |
 | `show_notification` | Submit an immediate Windows notification |
+| `list_directory`, `read_file`, `create_file` | Dedicated text workspace |
+| `create_note`, `list_items` | Save and find personal items |
+| `create_task`, `complete_task` | Manage task state by record ID |
+| `create_reminder`, `start_timer`, `cancel_reminder` | Windows one-shot notifications |
+| `git_status`, `git_log` | Read-only metadata for the SEVEN checkout |
+| `search_wikipedia` | Opt-in English and Hindi search |
+
+See [scoped extensions](ToolDomains.md) for limits and opt-in controls. The [tool development guide](ToolDevelopmentGuide.md) traces a complete turn.
 
 See the [memory catalog](../ToolCalling/tool_catalog.py), [local catalog](../ToolCalling/builtins_catalog.py), [permissions](ToolPermissions.md), [routing](ToolOrchestration.md) and [execution](ToolExecution.md).
 

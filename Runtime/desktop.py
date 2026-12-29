@@ -32,6 +32,7 @@ def memory_receipts(turn_id):
 
 
 def activity(command):
+    from ToolCalling.execution import recent
     from Database.jobs import durable_jobs_db_client as jobs
     from KnowledgeGraph.memory_selector import get_queue_status
 
@@ -45,7 +46,7 @@ def activity(command):
         note = f"{report.sessions_processed} processed · {report.batches_skipped} skipped"
     running = jobs.running_count()
     return dict(kind="activity", jobs=jobs.dead_jobs(), pending=get_queue_status()[1],
-                running=running, note=note)
+                running=running, note=note, recent=recent())
 
 
 def turn(service, text, emit):
@@ -111,6 +112,9 @@ def serve(application, commands, events):
                             turn(service, request["text"], emit)
                 elif kind == "approval":
                     continue  # Late or replayed response.
+                elif kind == "reset_permissions":
+                    grants.reset()
+                    emit(kind="resume", text="Cleared all tool grants.")
                 elif kind == "hello":
                     from ToolCalling.tool_catalog import registry
                     hour = datetime.now().hour

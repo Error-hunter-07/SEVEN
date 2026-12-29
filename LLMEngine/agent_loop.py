@@ -7,6 +7,7 @@ batches execute per task; the final text-only call after the fifth batch can
 summarize results but cannot request more tools.
 """
 
+import json
 from ToolCalling.argument_validator import signature
 from collections import Counter
 from dataclasses import dataclass, field
@@ -57,6 +58,7 @@ def run_agent_loop(
     max_iterations: int = MAX_TOOL_ITERATIONS_PER_TASK,
     explicit_memory: bool = False,
     task_tools: frozenset[str] | None = None,
+    reselect=None,
 ) -> AgentLoopResult:
     """Run a task until the model stops requesting tools or the cap is hit.
 
@@ -69,6 +71,7 @@ def run_agent_loop(
         raise ValueError("max_iterations must be at least 1")
 
     working_messages = list(initial_messages)
+    expansions = 0
     history_messages: list[dict] = []
     tool_iterations = 0
     executed_tool_names: list[str] = []
@@ -222,10 +225,26 @@ def run_agent_loop(
             ),
         })
 
-        result_summaries = tuple(
-            f"{name}: {str(value)[:300]}"
-            for name, value in tool_results.items()
-        )
+        # Progress is logged. Pass only trusted status labels, never clipboard,
+        # file or network contents, arguments, or model-generated call IDs.
+        summaries = []
+        completed = set()
+        for name, value in zip(tool_names, tool_results.values()):
+            try:
+                status = json.loads(value).get("status")
+            except (ValueError, TypeError, AttributeError):
+                status = None
+            if status not in ("succeeded", "failed", "unknown"):
+                status = "unverified"
+            summaries.append(f"{name}: {status}")
+            if status == "succeeded" and allowed and name in allowed:
+                completed.add(name)
+        result_summaries = tuple(summaries)
+        # Only trusted operation names can unlock a related read. The
+        # selector still applies the budget and authorization remains separate.
+        if reselect and not planning_phase and completed and expansions < 2:
+            task_tools = reselect(completed)
+            expansions += 1
         notify(AgentProgress(
             iteration, "reviewing", "Inspecting tool results",
             tuple(tool_names), result_summaries,
