@@ -58,7 +58,11 @@ def request_completion(
         request_messages, payload.get("tools"), memory_context, current_index,
         response_tokens=MAX_RESPONSE_TOKENS,
     )
-    response = completion_client.complete(payload, timeout=180)
+    # Only foreground agent requests opt into the desktop preview.
+    from .chat_stream import preview
+    callback = preview.get()
+    options = {"on_preview": callback} if callback else {}
+    response = completion_client.complete(payload, timeout=180, **options)
     finish_reason = response.finish_reason
     native_calls = response.tool_calls
     for tool_call in native_calls:
