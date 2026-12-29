@@ -3,7 +3,7 @@ from .tool_definition import Tool
 from .execution_policies.external import ExternalAction
 import sys
 from .execution_policies.sqlite_write_policy import SQLiteWritePolicy
-from Tools import workspace, productivity as p
+from Tools import workspace, productivity as p, integrations as api
 
 
 def register(registry):
@@ -33,3 +33,11 @@ def register(registry):
         "remind|reminder|याद दिलाना", enabled=sys.platform=="win32", write=True, text="Message", at="Future ISO timestamp with offset")
     add(p, p.cancel_reminder, "personal.write", "Cancel an active reminder or timer.",
         "cancel|stop timer", write=True, item_id="Verified item ID")
+
+    # External data is always one-time consent. No arbitrary endpoints or commands.
+    add(api, api.git_log, "developer.read", "Latest eight SEVEN commit subjects.",
+        "git|commit|commits|repository")
+    add(api, api.git_status, "developer.read", "Current SEVEN branch and modified tracked files.",
+        "git|branch|repository|working tree")
+    add(api, api.search_wikipedia, "network.wikipedia", "Search English or Hindi Wikipedia.",
+        "wikipedia|wiki|विकिपीडिया", enabled=api.online(), query="Public search terms", language="en or hi")

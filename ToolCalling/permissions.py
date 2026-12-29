@@ -27,6 +27,7 @@ CAPABILITIES = {
     "notification.show": Level.MODIFY, "filesystem.delete": Level.DESTRUCTIVE,
     "filesystem.read": Level.SENSITIVE, "filesystem.write": Level.MODIFY,
     "personal.read": Level.SENSITIVE, "personal.write": Level.MODIFY,
+    "developer.read": Level.SENSITIVE, "network.wikipedia": Level.SENSITIVE,
 }
 
 
