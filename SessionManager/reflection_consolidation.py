@@ -131,6 +131,15 @@ def consolidate_reflections(session_id: str) -> None:
                 ],
                 "temperature":          0.1,   # very low — this is a classification task
                 "max_tokens":           512,
+                # Constrain the local decoder. Unquoted UUIDs broke cleanup
+                # even for a small set of otherwise valid directives.
+                "response_format": {"type": "json_object", "schema": {
+                    "type": "object",
+                    "properties": {key: {"type": "array", "items": {"type": "string"}}
+                                   for key in ("keep", "delete", "promote_to_semantic")},
+                    "required": ["keep", "delete", "promote_to_semantic"],
+                    "additionalProperties": False,
+                }},
                 "chat_template_kwargs": {"enable_thinking": False},
             },
             role    = "background",
@@ -155,12 +164,15 @@ def consolidate_reflections(session_id: str) -> None:
         decisions = json.loads(raw)
     except json.JSONDecodeError:
         log.warning(
-            "consolidate_reflections: JSON parse failed for session %s — raw: %s",
-            session_id, raw[:300],
+            "consolidate_reflections: invalid JSON for session %s, keeping directives.",
+            session_id,
         )
         return
 
-    if not isinstance(decisions, dict):
+    if not isinstance(decisions, dict) or not all(
+        isinstance(decisions.get(key), list) and all(isinstance(item, str) for item in decisions[key])
+        for key in ("keep", "delete", "promote_to_semantic")
+    ):
         log.warning(
             "consolidate_reflections: unexpected JSON type %s for session %s.",
             type(decisions), session_id,
