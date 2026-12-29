@@ -43,8 +43,23 @@ Native call IDs are treated as opaque identifiers. Tool results are returned in 
 | `get_system_usage` | Current CPU and RAM usage |
 | `get_battery_status` | Charge and power connection when available |
 | `get_disk_usage` | Home drive capacity and free space |
+| `open_application` | Launch Calculator, Notepad or Paint from the Windows system directory |
+| `open_folder` | Open an existing local Downloads, Desktop, Documents, Pictures, Music or Videos directory under the user profile |
+| `open_url` | Request an HTTP(S) browser launch with one-time approval |
+| `get_volume` | Master volume and mute state |
+| `set_volume` | Set an integer volume from 0 to 100 without changing mute |
+| `control_media` | Send a play/pause toggle, next, previous or stop media key |
+| `read_clipboard` | Read up to 1,200 text characters into chat with explicit consent |
+| `write_clipboard` | Replace clipboard text, up to 512 characters |
+| `show_notification` | Submit an immediate Windows notification |
 
 See the [memory catalog](../ToolCalling/tool_catalog.py), [local catalog](../ToolCalling/builtins_catalog.py), [permissions](ToolPermissions.md), [routing](ToolOrchestration.md) and [execution](ToolExecution.md).
+
+## Windows setup and manual checks
+
+Install the updated requirements in the project virtual environment and rebuild the desktop. Try “Calculate 714 * 93” and “What time is it in Tokyo?” Inspect the tool cards. Ask to launch Notepad and choose Deny. Verify no application opened. Repeat and choose Once. Check the next turn asks again. Type `/permissions reset` to revoke remembered grants.
+
+An application launch, media key or notification receipt confirms submission to Windows, not that a window was visible. Redirected profile folders may be unavailable. Opening a URL can contact an external service. Clipboard text can enter conversation history and memory processing. Avoid granting access when secrets are on the clipboard.
 
 ## Failure and recovery
 

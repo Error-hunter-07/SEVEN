@@ -237,3 +237,5 @@ registry.register(
 # Register local domains after memory definitions to retain stable ordering.
 from . import builtins_catalog
 builtins_catalog.register(registry)
+from . import desktop_catalog
+desktop_catalog.register(registry)

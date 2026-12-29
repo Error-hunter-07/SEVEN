@@ -1,6 +1,6 @@
 # Proposed tool architecture
 
-**Status — design only.** For shipped behaviour see [Tool architecture](ToolArchitecture.md). This proposal adds no permissions or new tools to the current release.
+**Target design.** The tools branch implements the initial permission, routing and execution layers. For the supported subset and current limitations see [Tool architecture](ToolArchitecture.md). Future options in this proposal are not guarantees.
 
 ## Boundaries
 
