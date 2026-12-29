@@ -18,7 +18,8 @@ def main():
     def run(command):
         try:
             if command["kind"] == "listen":
-                audio.listen(models.recognizer(), models.detector(), stop, emit)
+                audio.listen(models.recognizer(), models.detector(), stop, emit,
+                             hands_free=command.get("hands_free") is True)
             elif command["kind"] == "speak":
                 audio.speak(models.synthesizer(), command["text"], stop, emit)
         except (ImportError, FileNotFoundError):
