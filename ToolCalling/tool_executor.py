@@ -16,7 +16,7 @@ All tool results are truncated to 2000 chars to prevent prompt overflow.
 """
 
 import json
-from .permissions import authorize
+from .permissions import check_permission
 from . import execution
 from .argument_validator import normalize
 from . import tool_execution_service
@@ -59,9 +59,10 @@ def execute_tool_calls(
         if key not in seen:
             tool = registry.get_tool(call.get("tool"))
             # Both wire formats reach this gate before any journal or handler.
-            if tool and not authorize(tool, args, turn_id):
-                execution.record(tool.name, "denied")
-                seen[key] = failure("DENIED", "Operation not authorized.").encode()
+            refusal = check_permission(tool, args, turn_id) if tool else None
+            if refusal:
+                execution.record(tool.name, refusal.error_code.lower())
+                seen[key] = refusal.encode()
                 return seen[key]
             if tool and tool.execution_policy and not turn_id:
                 return failure("MISSING_TURN", "A recorded turn is required.").encode()

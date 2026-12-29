@@ -4,6 +4,9 @@ import json
 from queue import Queue, Empty
 from threading import Thread
 import time
+import logging
+
+log = logging.getLogger(__name__)
 
 
 class Commands:
@@ -30,15 +33,24 @@ class Commands:
 
     def prompt(self, req, reusable):
         from ToolCalling.approval import describe
+        log.info("Prompting for %s", req.name)
         self.emit(kind="approval", id=req.id, tool=req.name, target=describe(req), reusable=reusable)
+        try:
+            decision = self._wait(req)
+            log.info("Approval %s: %s", req.name, decision)
+            return decision
+        finally:
+            self.emit(kind="approval_closed", id=req.id)
+
+    def _wait(self, req):
         while time.monotonic() < req.expires:
             try:
                 line = self.lines.get(timeout=max(0, req.expires - time.monotonic()))
             except Empty:
-                break
+                return "timeout"
             if line is None:
                 self.lines.put(None)
-                break
+                return "disconnected"
             try:
                 response = json.loads(line)
             except ValueError:
@@ -47,9 +59,10 @@ class Commands:
                 continue
             if response.get("kind") == "approval":
                 if response.get("id") == req.id:
-                    return response.get("decision")
+                    choice = response.get("decision")
+                    return choice if choice in ("once", "session", "always") else "deny"
             elif len(self.pending) < 64:
                 self.pending.append(line)
             else:
-                break
-        return "deny"
+                return "deny"
+        return "timeout"

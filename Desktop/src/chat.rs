@@ -74,7 +74,11 @@ impl Chat {
             while let Ok(event) = session.replies.recv().await {
                 if view
                     .update(cx, |this, cx| {
+                        let approval = field(&event, "kind") == "approval";
                         this.receive(event);
+                        if approval && this.pending {
+                            this.show_permission(cx);
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -149,7 +153,14 @@ impl Chat {
                 }
                 self.progress = event;
             }
-            "progress" | "approval" => self.progress = event,
+            "approval" => {
+                self.panel = "";
+                self.progress = event;
+            }
+            "progress" => self.progress = event,
+            "approval_closed" if self.progress["id"] == event["id"] => {
+                self.progress = json!({"stage":"reviewing"});
+            }
             "activity" => {
                 if !field(&event, "note").is_empty() {
                     self.note = field(&event, "note").into();

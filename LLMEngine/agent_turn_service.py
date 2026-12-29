@@ -1,11 +1,12 @@
 """Coordinate a single interactive session and its durable turn records."""
 import json
+import re
 
 from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
 from Database.sessions import active_sessions_db_client
 from GlobalHelpers.logger import get_logger
 from LLMEngine import agent_turn_recovery, history_manager
-from LLMEngine.agent_loop import MAX_TOOL_ITERATIONS_PER_TASK, run_agent_loop
+from LLMEngine.agent_loop import AgentLoopResult, MAX_TOOL_ITERATIONS_PER_TASK, run_agent_loop
 from LLMEngine.llm_client import request_completion
 from LLMEngine.workers import extraction_worker, chunk_summary_worker
 from dataclasses import dataclass
@@ -86,6 +87,8 @@ class AgentTurnService:
                         denied.pop(identity, None)
                     elif outcome.get("error_code") == "DENIED":
                         denied[identity] = call.get("tool") or call["function"]["name"]
+                    elif outcome.get("error_code") in {"APPROVAL_TIMEOUT", "APPROVAL_UNAVAILABLE"}:
+                        issues.append(outcome["message"])
                     else:
                         issues.append(outcome.get("error_code") or outcome["status"])
                 return results
@@ -101,7 +104,7 @@ class AgentTurnService:
             if issues and not failures:
                 failures = list(dict.fromkeys(issues))
             status = "partial" if failures else loop.status
-            if failures:
+            if failures and answer not in failures:
                 answer = "Unconfirmed actions: " + ", ".join(failures) + "\n" + answer
             if loop.status == "failed":
                 turns.update_turn_status(tid, "partial" if actions else "failed")
@@ -168,6 +171,39 @@ class AgentTurnService:
                     progress_callback(AgentProgress(0, status))
                 except Exception:
                     log.exception("Progress callback failed")
+
+        # The catalog currently has no live news source. Don't spend the
+        # scratchpad budget pretending Wikipedia can supply current headlines.
+        if re.fullmatch(
+            r"(?:(?:okay|please|seven)[, ]+)*(?:(?:tell me|show me|get|fetch|read|give me) )?"
+            r"(?:some |the )?(?:latest|breaking|current|today['’]s) (?:news|headlines)"
+            r"(?: (?:on|from) (?:the )?internet)?[.?!]?", query.strip(), re.I
+        ):
+            answer = "I don't have a live news source. Send an article or paste its text and I can summarize it."
+            return AgentLoopResult(answer, [{"role": "assistant", "content": answer}], 0)
+
+        # Explicit absolute volume commands already identify the action and
+        # target. Prompt immediately instead of waiting for multiple model
+        # iterations. Keep the normal selector, policy and receipt path.
+        volume = re.fullmatch(
+            r"(?:please\s+)?set\s+(?:the\s+)?(?:system\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:%|percent)?[.!]?",
+            query.strip(), re.I,
+        )
+        if volume:
+            from ToolCalling.selector import select
+            from ToolCalling.tool_catalog import registry
+            stage("executing")
+            call = {"id": "volume", "type": "function", "function": {
+                "name": "set_volume", "arguments": json.dumps({"percent": int(volume[1])})}}
+            results = execute_tools(text="", native_tool_calls=[call],
+                                    allowed_tool_names=select(query, registry.list_tools()))
+            result = json.loads(results["volume"])
+            ok = result["status"] == "succeeded"
+            answer = f"Volume set to {result['data']['percent']}%." if ok else result["message"]
+            if result.get("error_code") == "INVALID_ARGUMENTS":
+                answer = "Choose a volume from 0 to 100 percent."
+            return AgentLoopResult(answer, [{"role": "assistant", "content": answer}],
+                                   1, tool_names=["set_volume"], status="completed" if ok else "partial")
 
         stage("retrieving")
         dynamic_context = prompt_builder.build_dynamic_context(query)

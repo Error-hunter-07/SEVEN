@@ -7,6 +7,8 @@ from .permissions import approver
 
 
 def describe(req):
+    if req.name == "set_volume":
+        return f"Set system volume to {json.loads(req.target)['percent']}%? Mute stays unchanged."
     # A read with no arguments still has a real privacy impact.
     if req.capability == "clipboard.read":
         return "Share up to 1,200 clipboard characters with SEVEN. Text may enter chat history and memory."
@@ -42,6 +44,10 @@ class Grants:
         choice = prompt(req, reusable)
         if time.monotonic() >= req.expires:
             return False
+        if choice == "timeout":
+            raise TimeoutError
+        if choice == "disconnected":
+            raise ConnectionError("Approval window disconnected")
         if reusable and choice == "session":
             self.session.add(key)
         elif reusable and choice == "always":
