@@ -239,3 +239,5 @@ from . import builtins_catalog
 builtins_catalog.register(registry)
 from . import desktop_catalog
 desktop_catalog.register(registry)
+from . import domain_catalog
+domain_catalog.register(registry)

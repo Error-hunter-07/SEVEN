@@ -12,6 +12,8 @@ def describe(req):
         return "Share up to 1,200 clipboard characters with SEVEN. Text may enter chat history and memory."
     if req.capability == "url.open":
         return "Launch your browser and contact this address? " + req.target
+    if req.capability.startswith("filesystem."):
+        return "SEVEN workspace (~/.seven/workspace) · " + req.target
     return req.target
 
 

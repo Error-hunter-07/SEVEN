@@ -25,6 +25,7 @@ CAPABILITIES = {
     "application.launch": Level.MODIFY, "folder.open": Level.MODIFY,
     "url.open": Level.MODIFY, "audio.control": Level.MODIFY,
     "notification.show": Level.MODIFY, "filesystem.delete": Level.DESTRUCTIVE,
+    "filesystem.read": Level.SENSITIVE, "filesystem.write": Level.MODIFY,
 }
 
 
