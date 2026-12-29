@@ -16,6 +16,7 @@ All tool results are truncated to 2000 chars to prevent prompt overflow.
 """
 
 import json
+from .permissions import authorize
 from .argument_validator import normalize
 from . import tool_execution_service
 from .tool_result import ToolResult, failure
@@ -42,7 +43,7 @@ def execute_tool_calls(
 
     def execute_once(call):
         if allowed_tool_names is not None and call.get("tool") not in allowed_tool_names:
-            return failure("DENIED", "Tool unavailable during planning.").encode()
+            return failure("DENIED", "Tool unavailable for this step.").encode()
         args = call.get("arguments")
         if call.get("invalid_arguments"):
             return _run_call(call)
@@ -56,6 +57,10 @@ def execute_tool_calls(
             return failure("INVALID_ARGUMENTS", "Invalid tool arguments.").encode()
         if key not in seen:
             tool = registry.get_tool(call.get("tool"))
+            # Both wire formats reach this gate before any journal or handler.
+            if tool and not authorize(tool, args, turn_id):
+                seen[key] = failure("DENIED", "Operation not authorized.").encode()
+                return seen[key]
             if tool and tool.execution_policy and not turn_id:
                 return failure("MISSING_TURN", "A recorded turn is required.").encode()
             if turn_id and tool and tool.execution_policy:
