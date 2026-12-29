@@ -7,14 +7,22 @@ from .request_scheduler import request_slot
 
 class LlamaCppClient:
     def complete(self, payload: dict, *, role: str = "main",
-                 timeout: float = 120.0) -> CompletionResult:
+                 timeout: float = 120.0, on_preview=None) -> CompletionResult:
         try:
             with request_slot(payload, role) as (url, body):
                 from GlobalHelpers.token_counter import validate_payload
                 validate_payload(body, "background" if ":8082/" in url else "main")
-                response = requests.post(url, json=body, timeout=timeout)
-                response.raise_for_status()
-                data = response.json()
+                # Keep the scheduler slot until the stream finishes or closes.
+                if on_preview is not None:
+                    from .chat_stream import collect
+                    with requests.post(url, json={**body, "stream": True},
+                                       stream=True, timeout=timeout) as response:
+                        response.raise_for_status()
+                        data = collect(response, on_preview)
+                else:
+                    response = requests.post(url, json=body, timeout=timeout)
+                    response.raise_for_status()
+                    data = response.json()
             choice = data["choices"][0]
             message = choice["message"]
             content = message.get("content") or ""
