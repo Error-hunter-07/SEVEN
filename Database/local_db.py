@@ -736,6 +736,14 @@ def _ensure_semantic_write_operations_schema(conn):
         updated_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
 
 
+def _ensure_personal_items_schema(conn: sqlite3.Connection) -> None:
+    # An indexed due time keeps polling independent of the notes collection.
+    conn.execute("""CREATE TABLE IF NOT EXISTS personal_items(
+        id INTEGER PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL,
+        due REAL, state TEXT NOT NULL DEFAULT 'active')""")
+    conn.execute("CREATE INDEX IF NOT EXISTS personal_due ON personal_items(state,due)")
+
+
 def _ensure_schema() -> None:
     """
     Initialize every required table before allowing database clients to run.
@@ -754,6 +762,7 @@ def _ensure_schema() -> None:
         conn = _create_connection()
         try:
             for name, fn in (
+                ("personal_items", _ensure_personal_items_schema),
                 ("working_memory",   _ensure_working_memory_schema),
                 ("active_sessions",  _ensure_active_sessions_schema),
                 ("kg_nodes",         _ensure_kg_nodes_schema),
