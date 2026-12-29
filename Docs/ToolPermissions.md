@@ -11,3 +11,9 @@ An explicit command such as “set system volume to 50%” goes directly through
 The desktop Tools panel offers **Reset tool permissions**. It also shows the last eight recent invocations or authorization denials with status and available execution timings. This list is process-local. It excludes raw arguments and results. Normal conversation history and persistent operation receipts have separate retention rules.
 
 CLI and desktop present the normalized target for up to 60 seconds. Only a matching desktop request ID can resolve a prompt. One-time access is the default. App launches, known folders and audio controls can also be remembered for the session or persisted for the exact arguments in ~/.seven/tool-grants.json. Type /permissions reset in either chat to clear this session and saved grants. Other running sessions retain their own in-memory decisions. Clipboard and URL requests always require confirmation.
+
+## Managing access
+
+Open **Permissions** in chat or enter `/permissions`. The CLI lists grants for the same command. Review the exact target and scope, revoke a single grant in the desktop panel, or clear all grants. A revocation affects future calls. It cannot undo a completed action.
+
+The Wikipedia switch applies to this process only and is separate from remembered grants. With it on, try “search Wikipedia about Saturn”. SEVEN routes this through the registered search tool and asks before sharing the query each time. Denying a request leaves the network untouched. This switch only covers English and Hindi Wikipedia.

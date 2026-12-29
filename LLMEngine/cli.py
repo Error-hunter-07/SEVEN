@@ -109,6 +109,12 @@ def run() -> None:
                 if command.split(maxsplit=1)[:1] == ["/resume"]:
                     answer = service.resume(command[7:].strip() or None, previous_session=True)
                 else:
+                    if command == "/permissions":
+                        entries = grants.entries()
+                        for row in entries:
+                            print(row["tool"], row["target"], row["scope"])
+                        print(f"{len(entries)} grants. Use /permissions reset to clear.")
+                        continue
                     if command == "/permissions reset":
                         grants.reset()
                         print("Cleared all tool grants.")

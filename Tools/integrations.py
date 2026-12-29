@@ -8,8 +8,20 @@ import requests
 from ToolCalling.tool_result import ToolResult, failure
 
 
+_session_online = None
+
+
+def set_online(enabled):
+    """A desktop opt-in expires with the process. Searches still require approval."""
+    global _session_online
+    if not isinstance(enabled, bool):
+        raise ValueError("Expected a boolean")
+    _session_online = enabled
+    return enabled
+
+
 def online():
-    return os.getenv("SEVEN_ONLINE_TOOLS") == "1"
+    return os.getenv("SEVEN_ONLINE_TOOLS") == "1" if _session_online is None else _session_online
 
 
 def validate(name, args):

@@ -27,8 +27,40 @@ class Grants:
     def __init__(self, path=None):
         self.path = path or Path.home() / ".seven" / "tool-grants.json"
         self.session = set()
+        self.handles = {}
+
+    def _saved(self):
+        if not self.path.exists():
+            return set()
+        return set(json.loads(self.path.read_text(encoding="utf8")))
+
+    def _save(self, keys):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sorted(keys)), encoding="utf8")
+        tmp.replace(self.path)
+
+    def entries(self):
+        # Opaque IDs bind a revoke click to the exact displayed grant.
+        from uuid import uuid4
+        saved = self._saved()
+        self.handles = {uuid4().hex: key for key in sorted(saved | self.session)}
+        rows = []
+        for handle, key in self.handles.items():
+            _, _, name, target = json.loads(key)
+            rows.append(dict(id=handle, tool=name, target=target,
+                             scope="Always" if key in saved else "Session"))
+        return rows
+
+    def revoke(self, handle):
+        key = self.handles.pop(handle)
+        saved = self._saved()
+        if key in saved:
+            self._save(saved - {key})
+        self.session.discard(key)
 
     def reset(self):
+        self.handles.clear()
         self.session.clear()
         self.path.unlink(missing_ok=True)
 
@@ -37,8 +69,7 @@ class Grants:
         reusable = req.capability in {"application.launch", "audio.control", "folder.open"}
         saved = set()
         if reusable:
-            if self.path.exists():
-                saved = set(json.loads(self.path.read_text(encoding="utf8")))
+            saved = self._saved()
             if key in self.session or key in saved:
                 return True
         choice = prompt(req, reusable)
@@ -51,10 +82,7 @@ class Grants:
         if reusable and choice == "session":
             self.session.add(key)
         elif reusable and choice == "always":
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(sorted(saved | {key})), encoding="utf8")
-            tmp.replace(self.path)
+            self._save(saved | {key})
         else:
             return choice == "once"
         return True
