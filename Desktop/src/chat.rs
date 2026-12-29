@@ -1,4 +1,6 @@
 mod approval;
+mod settings;
+use settings::Mode;
 mod quick;
 mod voice;
 use crate::companion::Companion;
@@ -33,6 +35,8 @@ pub fn open(session: Session, cx: &mut App) -> impl Future<Output = bool> + use<
 }
 
 pub struct Chat {
+    interaction: Mode,
+    grants: Value,
     voice: voice::Voice,
     input: Entity<TextareaState>,
     send: async_channel::Sender<Value>,
@@ -113,6 +117,8 @@ impl Chat {
         })
         .detach();
         Self {
+            interaction: Mode::Conversation,
+            grants: Value::Null,
             input,
             voice: voice::Voice::default(),
             send: session.send,
@@ -138,6 +144,12 @@ impl Chat {
     }
     fn receive(&mut self, event: Value) {
         match field(&event, "kind") {
+            "permissions" => {
+                self.tools = event["tools"].clone();
+                self.grants = event;
+                self.busy = false;
+                self.note.clear();
+            }
             "hello" => {
                 self.greeting = field(&event, "greeting").into();
                 self.tools = event["tools"].clone();
@@ -174,6 +186,9 @@ impl Chat {
             }
             "reply" => {
                 self.pending = false;
+                if self.panel == "Permissions" {
+                    self.request_permissions();
+                }
                 let follow = self.at_end();
                 if self.voice.auto {
                     self.voice.speak(field(&event, "text"));
@@ -192,6 +207,17 @@ impl Chat {
     }
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
+        // Slash commands belong to the trusted shell, never the language model.
+        if text == "/permissions" && !self.pending {
+            self.input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            if self.companion.floating {
+                self.mode(true, true, window, cx);
+            }
+            self.panel = "";
+            self.show_permissions(window, cx);
+            return;
+        }
         if self.voice.listening() || self.pending || self.offline || self.busy || text.is_empty() {
             return;
         }
@@ -203,6 +229,9 @@ impl Chat {
             return;
         }
         // Interrupt the previous reply before starting another turn.
+        if self.interaction == Mode::Sleep {
+            self.interaction = Mode::Conversation;
+        }
         self.voice.stop();
         self.voice.dictated = false;
         self.voice.notice.clear();
@@ -221,8 +250,22 @@ impl Chat {
         }
         cx.notify();
     }
+    fn request_permissions(&mut self) {
+        self.grants = Value::Null;
+        if self.pending || self.busy {
+            return;
+        }
+        self.note.clear();
+        if self.send.try_send(json!({"kind":"permissions"})).is_err() {
+            self.note = "Permissions unavailable. Try reopening.".into();
+        }
+    }
+
     fn toggle(&mut self, name: &'static str, cx: &mut Context<Self>) {
         self.panel = if self.panel == name { "" } else { name };
+        if self.panel == "Permissions" {
+            self.request_permissions();
+        }
         if matches!(self.panel, "Activity" | "Tools") && !self.pending && !self.busy {
             self.refresh();
         }
@@ -249,7 +292,9 @@ impl Chat {
             .flex_col()
             .gap_2()
             .text_sm();
-        if self.panel == "Activity" {
+        if matches!(self.panel, "Permissions" | "Mode") {
+            body = self.settings_panel(body, cx);
+        } else if self.panel == "Activity" {
             let jobs = items_of(&self.activity["jobs"]);
             body = body
                 .child(format!(
@@ -409,6 +454,7 @@ impl Render for Chat {
                     .child("SEVEN"),
             )
             .child(div().flex_1())
+            .when(!small, |d| d.child(self.settings_buttons(cx)))
             .child(div().size(px(7.)).rounded_full().bg(rgb(if self.offline {
                 MUTED
             } else {
@@ -540,6 +586,7 @@ impl Render for Chat {
         content = content
             .child(composer)
             .child(self.voice_controls(cx))
+            .when(small, |d| d.child(self.settings_buttons(cx)))
             .when(!small, |d| {
                 d.child(
                     div()

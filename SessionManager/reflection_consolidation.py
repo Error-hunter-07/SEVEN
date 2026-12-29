@@ -44,9 +44,9 @@ RULES:
 
 OUTPUT FORMAT:
 {
-  "keep":               ["id1", "id2"],
-  "delete":             ["id3"],
-  "promote_to_semantic": ["id4"]
+  "keep":               ["1", "2"],
+  "delete":             ["3"],
+  "promote_to_semantic": ["4"]
 }"""
 
 
@@ -58,7 +58,9 @@ def _build_consolidation_user_content(rows: list) -> str:
     """
     lines = [f"Total directives to review: {len(rows)}", ""]
     for i, row in enumerate(rows, 1):
-        mem_id = row[0]
+        # Use short session-local references. The model frequently mutates
+        # long UUIDs, and should never choose a database key directly.
+        mem_id = str(i)
         value  = row[3]   # already JSON-decoded by _row_to_tuple
         if not isinstance(value, dict):
             continue
@@ -98,6 +100,7 @@ def consolidate_reflections(session_id: str) -> None:
         log.debug("consolidate_reflections: no reflection rows for session %s — skipping.", session_id)
         return
 
+    rows = [row for row in rows if isinstance(row[3], dict)]
     if len(rows) < _MIN_REFLECTIONS_TO_CONSOLIDATE:
         log.info(
             "consolidate_reflections: only %d reflection row(s) for session %s "
@@ -115,7 +118,6 @@ def consolidate_reflections(session_id: str) -> None:
     # Build a lookup so we can act on the LLM's decisions by id
     # ----------------------------------------------------------------
     row_by_id = {row[0]: row for row in rows}
-    all_ids   = set(row_by_id.keys())
 
     # ----------------------------------------------------------------
     # LLM call
@@ -135,7 +137,8 @@ def consolidate_reflections(session_id: str) -> None:
                 # even for a small set of otherwise valid directives.
                 "response_format": {"type": "json_object", "schema": {
                     "type": "object",
-                    "properties": {key: {"type": "array", "items": {"type": "string"}}
+                    "properties": {key: {"type": "array", "items": {"type": "string",
+                                    "enum": [str(i) for i in range(1, len(rows)+1)]}}
                                    for key in ("keep", "delete", "promote_to_semantic")},
                     "required": ["keep", "delete", "promote_to_semantic"],
                     "additionalProperties": False,
@@ -179,38 +182,16 @@ def consolidate_reflections(session_id: str) -> None:
         )
         return
 
-    keep_ids    = set(decisions.get("keep",               []) or [])
-    delete_ids  = set(decisions.get("delete",             []) or [])
-    promote_ids = set(decisions.get("promote_to_semantic",[]) or [])
-
-    # ----------------------------------------------------------------
-    # Validate: every input id must appear in exactly one output list.
-    # Any id the LLM omitted or put in multiple lists is treated as
-    # "keep" (conservative default — deleting is permanent).
-    # ----------------------------------------------------------------
-    classified  = keep_ids | delete_ids | promote_ids
-    duplicates  = (keep_ids & delete_ids) | (keep_ids & promote_ids) | (delete_ids & promote_ids)
-    unclassified = all_ids - classified
-    bad_ids      = (classified - all_ids) | duplicates   # hallucinated or duplicated
-
-    if bad_ids:
-        log.warning(
-            "consolidate_reflections: LLM returned unknown/duplicate ids %s "
-            "for session %s — ignoring them.",
-            bad_ids, session_id,
-        )
-        # Remove bad ids from all three buckets; they stay untouched in working_memory
-        keep_ids    -= bad_ids
-        delete_ids  -= bad_ids
-        promote_ids -= bad_ids
-
-    if unclassified:
-        log.warning(
-            "consolidate_reflections: LLM omitted %d id(s) %s for session %s "
-            "— defaulting to 'keep'.",
-            len(unclassified), unclassified, session_id,
-        )
-        keep_ids |= unclassified
+    references = {str(i): row[0] for i, row in enumerate(rows, 1)}
+    # Require an exact partition before acting on any destructive decision.
+    buckets = ("keep", "delete", "promote_to_semantic")
+    refs = [ref for key in buckets for ref in decisions[key]]
+    if len(refs) != len(rows) or set(refs) != references.keys():
+        log.warning("Invalid reflection references for session %s, keeping all.", session_id)
+        return
+    keep_ids, delete_ids, promote_ids = (
+        {references[ref] for ref in decisions[key]} for key in buckets
+    )
 
     # ----------------------------------------------------------------
     # Execute: delete

@@ -172,6 +172,34 @@ class AgentTurnService:
                 except Exception:
                     log.exception("Progress callback failed")
 
+        # Explicit Wikipedia searches have an unambiguous tool. Never let a
+        # guessed alias bypass the network switch or one-time authorization.
+        wiki = re.fullmatch(r"(?:please )?(?:search|check|look up)(?: on)? wikipedia (?:about |for )?(.+)",
+                            query.strip(), re.I)
+        if wiki:
+            from ToolCalling.tool_catalog import registry
+            from ToolCalling.selector import select
+            if not registry.get_tool("search_wikipedia").enabled:
+                answer = "Wikipedia is off. Open Permissions, enable Wikipedia for this session, then ask again."
+                return AgentLoopResult(answer, [{"role":"assistant", "content":answer}], 0)
+            topic = wiki[1].strip()
+            args = {"query":topic, "language":"hi" if re.search(r"[\u0900-\u097f]", topic) else "en"}
+            stage("executing")
+            result = json.loads(execute_tools(text="", allowed_tool_names=select(query, registry.list_tools()),
+                native_tool_calls=[{"id":"wiki", "type":"function", "function":{
+                    "name":"search_wikipedia", "arguments":json.dumps(args)}}])["wiki"])
+            ok = result["status"] == "succeeded"
+            answer = result["message"]
+            if ok:
+                pages = result.get("data")
+                if isinstance(pages, list):
+                    answer = "\n\n".join(f"{p['title']}\n{p['extract']}\n{p['fullurl']}" for p in pages)
+                else:
+                    answer = str(pages or "")
+                answer = answer or "No matching Wikipedia pages found."
+            return AgentLoopResult(answer, [{"role":"assistant","content":answer}], 1,
+                                   tool_names=["search_wikipedia"], status="completed" if ok else "partial")
+
         # The catalog currently has no live news source. Don't spend the
         # scratchpad budget pretending Wikipedia can supply current headlines.
         if re.fullmatch(

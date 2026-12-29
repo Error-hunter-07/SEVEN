@@ -183,3 +183,39 @@ main()
         finally:
             if proc.poll() is None:
                 proc.kill()
+
+
+def test_talking_includes_soft_onset_and_ends_after_silence(monkeypatch):
+    # The detector misses frame one. Capture should restore it without
+    # needing a manual stop or reading from an actual microphone.
+    class LateDetector(Detector):
+        count = 0
+
+        def accept_waveform(self, frame):
+            self.count += 1
+            if self.count == 2:
+                self.front = SimpleNamespace(start=512, samples=frame)
+
+        def is_speech_detected(self):
+            return False
+
+    class Input:
+        active = False
+
+        def __init__(self, callback, **kwargs):
+            self.capture = callback
+
+        def __enter__(self):
+            for value in [1, 2] + [0] * 25:
+                frame = np.full((512, 1), value, dtype=np.float32)
+                self.capture(frame, 512, None, SimpleNamespace(input_overflow=False))
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(InputStream=Input))
+    model = SimpleNamespace(transcribe=lambda data: str(data[::512].tolist()))
+    events = []
+    listen(model, LateDetector(), Event(), lambda *e: events.append(e), hands_free=True)
+    assert [e for e in events if e[0] == "phrase"] == [("phrase", "[1.0, 2.0]")]

@@ -1,4 +1,5 @@
 """Bounded audio streaming. The audio callback never performs inference."""
+from collections import deque
 from queue import Empty, Full, Queue
 from threading import Event, Thread
 
@@ -7,9 +8,25 @@ from .text import chunks
 
 
 def transcribe(frames, vad, model: Recognizer, emit=None):
+    # Silero can detect a soft onset half a second late. Keep enough frames
+    # for the longest VAD segment (7 s) plus silence and 750 ms of pre-roll.
+    history = deque(maxlen=300)
+    offset = previous_end = 0
+
     def drain():
+        nonlocal previous_end
         while not vad.empty():
-            samples = vad.front.samples
+            segment = vad.front
+            samples = segment.samples
+            start = getattr(segment, "start", None)
+            if start is not None:
+                import numpy as np
+                first = max(previous_end, start - 12000)
+                prefix = [frame[max(0, first-pos):start-pos] for pos, frame in history
+                          if pos < start and pos + len(frame) > first]
+                previous_end = start + len(samples)
+                if prefix:
+                    samples = np.concatenate([*prefix, samples])
             vad.pop()
             if emit:
                 emit("transcribing")
@@ -20,6 +37,8 @@ def transcribe(frames, vad, model: Recognizer, emit=None):
 
     detected = False
     for frame in frames:
+        history.append((offset, frame))
+        offset += len(frame)
         vad.accept_waveform(frame)
         if emit:
             speaking = vad.is_speech_detected()
@@ -35,7 +54,7 @@ class MicrophoneError(Exception):
     """A device failure with a user-facing recovery hint."""
 
 
-def listen(model, vad, stop, emit):
+def listen(model, vad, stop, emit, *, hands_free=False):
     import sounddevice as sd
     frames = Queue(maxsize=320)
     overflow = Event()
@@ -58,6 +77,7 @@ def listen(model, vad, stop, emit):
         level = 0.0
         count = 0
         timeouts = 0
+        trailing = 0
         while not stop.is_set() or not frames.empty():
             if overflow.is_set():
                 raise BufferError
@@ -81,6 +101,12 @@ def listen(model, vad, stop, emit):
             if count == 96 and peak < 0.001:
                 emit("quiet")
             yield frame
+            # In talking mode, allow another ~640 ms beyond the VAD pause.
+            # Drain buffered frames first so a slow decoder cannot split a turn.
+            if hands_free and received:
+                trailing = 0 if vad.is_speech_detected() else trailing + 1
+                if trailing >= 20 and frames.empty():
+                    break
 
     if stop.is_set():
         return

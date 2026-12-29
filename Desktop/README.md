@@ -46,3 +46,7 @@ The child serializes turns and maintenance. Idle queue snapshots refresh every f
 Full replies use GPUI Kit Markdown. Remote images are disabled and only HTTP(S) links open
 on deliberate clicks. Progress contains stage identifiers and tool names, excluding model
 reasoning and tool arguments. The transcript is local to this window.
+
+## Session controls
+
+In chat or the expanded floating companion, select the current mode to switch between [Conversation, Talking and Sleep](../Docs/VoiceArchitecture.md#interaction-modes). Open [Permissions](../Docs/ToolPermissions.md#managing-access) to review or revoke grants and enable Wikipedia for this session.

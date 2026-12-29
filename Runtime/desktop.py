@@ -104,7 +104,9 @@ def serve(application, commands, events):
                 request = json.loads(line)
                 kind = request["kind"]
                 if kind == "chat":
-                    if request["text"].strip() == "/permissions reset":
+                    if request["text"].strip() == "/permissions":
+                        emit(kind="reply", status="completed", text="Open Permissions to manage remembered grants.")
+                    elif request["text"].strip() == "/permissions reset":
                         grants.reset()
                         emit(kind="reply", text="Cleared all tool grants.", status="completed")
                     else:
@@ -112,9 +114,19 @@ def serve(application, commands, events):
                             turn(service, request["text"], emit)
                 elif kind == "approval":
                     continue  # Late or replayed response.
-                elif kind == "reset_permissions":
-                    grants.reset()
-                    emit(kind="resume", text="Cleared all tool grants.")
+                elif kind in {"permissions", "reset_permissions", "revoke", "wikipedia"}:
+                    # Trusted app controls only. The model has no grant editor.
+                    from ToolCalling.tool_catalog import registry
+                    from Tools import integrations
+                    wiki = registry.get_tool("search_wikipedia")
+                    if kind == "reset_permissions":
+                        grants.reset()
+                    elif kind == "revoke":
+                        grants.revoke(request["id"])
+                    elif kind == "wikipedia":
+                        wiki.enabled = integrations.set_online(request["enabled"])
+                    emit(kind="permissions", entries=grants.entries(), online=wiki.enabled,
+                         tools=[tool.name for tool in registry.list_tools() if tool.enabled])
                 elif kind == "hello":
                     from ToolCalling.tool_catalog import registry
                     hour = datetime.now().hour
