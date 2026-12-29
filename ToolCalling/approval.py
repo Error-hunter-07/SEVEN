@@ -14,6 +14,10 @@ def describe(req):
         return "Launch your browser and contact this address? " + req.target
     if req.capability.startswith("filesystem."):
         return "SEVEN workspace (~/.seven/workspace) · " + req.target
+    if req.capability == "network.wikipedia":
+        return "Send these public search terms to Wikipedia? " + req.target
+    if req.capability == "developer.read":
+        return "Share SEVEN repository metadata with the local chat and its history?"
     return req.target
 
 
