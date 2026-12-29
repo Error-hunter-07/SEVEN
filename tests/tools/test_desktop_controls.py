@@ -39,7 +39,7 @@ def test_volume_requires_approval_and_respects_selection(monkeypatch):
             text='<tool_call>{"tool":"set_volume","arguments":{"percent":25}}</tool_call>',
             allowed_tool_names=names, turn_id="t")
         return json.loads(results["tag-0"])
-    assert run({tool.name})["error_code"] == "DENIED"
+    assert run({tool.name})["error_code"] == "APPROVAL_UNAVAILABLE"
     token = approver.set(lambda r: r.target == '{"percent": 25}')
     try:
         assert run(set())["error_code"] == "DENIED"

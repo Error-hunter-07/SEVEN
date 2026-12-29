@@ -52,17 +52,31 @@ def evaluate(tool):
     return "allow" if level <= Level.READ else "ask"
 
 
-def authorize(tool, args, turn_id):
+def check_permission(tool, args, turn_id):
+    """Return a structured refusal, or None after a valid grant."""
+    from .tool_result import failure
     decision = evaluate(tool)
     if decision != "ask":
-        return decision == "allow"
+        return None if decision == "allow" else failure("DENIED", "Tool disabled by policy.")
     callback = approver.get()
     if not callback or not turn_id:
-        return False
+        return failure("APPROVAL_UNAVAILABLE", "No interactive approval channel. Reopen SEVEN.")
     target = json.dumps(args, sort_keys=True, ensure_ascii=False, allow_nan=False)
     request = Approval(uuid4().hex, str(turn_id), tool.name, tool.capability,
                        target, time.monotonic() + 60)
     try:
-        return callback(request) is True and time.monotonic() < request.expires and evaluate(tool) == "ask"
+        granted = callback(request)
+        if time.monotonic() >= request.expires:
+            raise TimeoutError
+        if granted is True and evaluate(tool) == "ask":
+            return None
+        return failure("DENIED", "Permission declined. Do not retry this turn.")
+    except TimeoutError:
+        return failure("APPROVAL_TIMEOUT", "Approval expired after 60 seconds. Request the action again.")
     except Exception:
-        return False
+        return failure("APPROVAL_UNAVAILABLE", "Approval channel failed. No action ran.")
+
+
+def authorize(tool, args, turn_id):
+    """Preserve the boolean API for callers that need only the decision."""
+    return check_permission(tool, args, turn_id) is None

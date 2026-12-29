@@ -38,6 +38,16 @@ class ChromaClient(VectorDBClient):
         self._embedding_fn = SentenceTransformerEmbeddingFunction(
             model_name=embedding_model, device="cpu", local_files_only=local_files_only
         )
+        # Legacy collections reconstruct their original short model name on
+        # reads. Share the already loaded offline snapshot for this exact repo.
+        from pathlib import Path
+        snapshot = Path(embedding_model or "")
+        cache = getattr(SentenceTransformerEmbeddingFunction, "models", {})
+        if (snapshot.parent.name == "snapshots"
+                and snapshot.parent.parent.name == "models--sentence-transformers--all-MiniLM-L6-v2"
+                and embedding_model in cache):
+            for alias in ("all-MiniLM-L6-v2", "sentence-transformers/all-MiniLM-L6-v2"):
+                cache.setdefault(alias, cache[embedding_model])
         self._client       = chromadb.PersistentClient(path=persist_dir)
         self._collection   = self._client.get_or_create_collection(
             name=collection_name,

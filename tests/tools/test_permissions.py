@@ -16,7 +16,7 @@ def test_registration_and_approval(monkeypatch):
     kwargs = dict(text='<tool_call>{"tool":"sample","arguments":{}}</tool_call>',
                   native_tool_calls=[{"id":"a","function":{"name":"sample","arguments":"{}"}}],
                   turn_id="t")
-    assert all(json.loads(v)["error_code"] == "DENIED" for v in ex.execute_tool_calls(**kwargs).values())
+    assert all(json.loads(v)["error_code"] == "APPROVAL_UNAVAILABLE" for v in ex.execute_tool_calls(**kwargs).values())
     assert not ran
     token = approver.set(lambda request: request.name == "sample")
     try:
