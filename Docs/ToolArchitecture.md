@@ -36,8 +36,15 @@ Native call IDs are treated as opaque identifiers. Tool results are returned in 
 | `search_episodic_memory` | Search episode summaries |
 | `browse_episodic_memory` | Browse episodes by time, session or search mode |
 | `query_knowledge_graph` | Retrieve bounded graph context and supporting evidence |
+| `get_datetime` | Local or IANA time zone date, weekday and offset |
+| `calculate` | Bounded arithmetic. Use * 0.18 for 18 percent. % means remainder |
+| `convert_units` | Length, weight, duration, storage and temperature |
+| `get_system_info` | Operating system, processor and RAM |
+| `get_system_usage` | Current CPU and RAM usage |
+| `get_battery_status` | Charge and power connection when available |
+| `get_disk_usage` | Home drive capacity and free space |
 
-The authoritative definitions and argument schemas are in [tool_catalog.py](../ToolCalling/tool_catalog.py). The registry and executor use those definitions to dispatch calls.
+See the [memory catalog](../ToolCalling/tool_catalog.py), [local catalog](../ToolCalling/builtins_catalog.py), [permissions](ToolPermissions.md), [routing](ToolOrchestration.md) and [execution](ToolExecution.md).
 
 ## Failure and recovery
 

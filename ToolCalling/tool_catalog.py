@@ -233,3 +233,7 @@ registry.register(
         func=kg_query_tool.query_knowledge_graph_tool
     )
 )
+
+# Register local domains after memory definitions to retain stable ordering.
+from . import builtins_catalog
+builtins_catalog.register(registry)
