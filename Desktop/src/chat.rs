@@ -1,3 +1,4 @@
+mod approval;
 mod quick;
 mod voice;
 use crate::companion::Companion;
@@ -148,7 +149,7 @@ impl Chat {
                 }
                 self.progress = event;
             }
-            "progress" => self.progress = event,
+            "progress" | "approval" => self.progress = event,
             "activity" => {
                 if !field(&event, "note").is_empty() {
                     self.note = field(&event, "note").into();
@@ -333,6 +334,13 @@ impl Chat {
 }
 impl Render for Chat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Keep confirmations reachable even when the companion is collapsed.
+        if self.pending && field(&self.progress, "kind") == "approval" {
+            if self.companion.floating && !self.companion.expanded {
+                self.mode(true, true, window, cx);
+            }
+            return self.approval(cx).into_any_element();
+        }
         if self.companion.floating {
             return self.quick(window, cx).into_any_element();
         }
