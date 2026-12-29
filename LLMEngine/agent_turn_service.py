@@ -205,9 +205,16 @@ class AgentTurnService:
             return self.complete(messages, memory_context=dynamic_context,
                                  current_index=len(request_messages) - 1, **kwargs)
 
+        # Use user context only. Tool output cannot expand the exposed set.
+        from ToolCalling.selector import select
+        from ToolCalling.tool_catalog import registry
+        previous = next((m.get("content", "") for m in reversed(request_messages[:-1])
+                         if m.get("role") == "user"), "")
+        explicit = is_explicit_request(query)
         loop_result = run_agent_loop(
             initial_messages=request_messages, complete=complete,
-            explicit_memory=is_explicit_request(query),
+            explicit_memory=explicit,
+            task_tools=select(query, registry.list_tools(), explicit=explicit, previous=previous),
             execute_tools=execute_tools,
             on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
         )

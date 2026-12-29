@@ -56,6 +56,7 @@ def run_agent_loop(
     on_progress: Callable[[AgentProgress], None] | None = None,
     max_iterations: int = MAX_TOOL_ITERATIONS_PER_TASK,
     explicit_memory: bool = False,
+    task_tools: frozenset[str] | None = None,
 ) -> AgentLoopResult:
     """Run a task until the model stops requesting tools or the cap is hit.
 
@@ -92,7 +93,8 @@ def run_agent_loop(
         # structured scratchpad plan but cannot execute task tools yet.
         planning_phase = iteration == 1
         save_phase = explicit_memory and iteration == 2
-        allowed = PLANNING_TOOL_NAMES if planning_phase else None
+        # Freeze the selection across schema generation and actual dispatch.
+        allowed = PLANNING_TOOL_NAMES if planning_phase else task_tools
         if save_phase:
             working_messages.append({"role": "user", "content": (
                 "The original request explicitly asked for long-term memory. "
@@ -113,7 +115,8 @@ def run_agent_loop(
             if "<tool_call" in text or "<|tool_call" in text:
                 text = "The response was truncated. No further tool actions were executed."
         if not native_calls and not tag_calls:
-            if (planning_phase and explicit_memory and max_iterations > 1 and text.strip()
+            routed = task_tools and task_tools - {"get_scratchpad_state", "update_scratchpad_state"}
+            if (planning_phase and (explicit_memory or routed) and max_iterations > 1 and text.strip()
                     and response.get("finish_reason") != "length"):
                 continue
             final_text = strip_tool_call_tags(text or "").strip()

@@ -46,7 +46,8 @@ def test_explicit_memory_requires_confirmation():
     assert result.status == "partial"
     assert "I saved it" not in result.text
     assert complete.call_count == 2
-    assert complete.call_args.kwargs["allowed_tool_names"] is None
+    # Explicit writes stay eligible without exposing the full catalog.
+    assert "store_semantic_memory" in complete.call_args.kwargs["allowed_tool_names"]
 
 
 
