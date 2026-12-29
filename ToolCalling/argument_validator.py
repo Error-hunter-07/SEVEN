@@ -56,6 +56,9 @@ def normalize(tool, args):
         if values["polarity"] not in ("positive", "neutral", "negative") or values["category"] not in (
                 "identity", "education", "interests", "goals", "preferences", "experience", "relationships", "other"):
             raise ValueError("Invalid fact classification")
+    # Domain constraints run before the prompt, including OS target allowlists.
+    if getattr(tool, "validate", None):
+        tool.validate(tool.name, values)
     return values
 
 

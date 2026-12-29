@@ -29,5 +29,8 @@ The diagrams describe the current single-session application. Select a diagram t
 - [Memory architecture](MemoryArchitecture.md)
 - [Session flow](SessionFlow.md)
 - [Tool architecture](ToolArchitecture.md)
+- [Tool access and approval](ToolPermissions.md)
+- [Tool selection](ToolOrchestration.md)
+- [Tool execution and recovery](ToolExecution.md)
 - [Proposed tool permissions, orchestration and execution](PlannedToolArchitecture.md)
 - [Project setup](../setup.md)
