@@ -92,13 +92,25 @@ def serve(application, commands, events):
 
     with application(require_chroma=True, on_stage=lambda label: emit(kind="startup", label=label)) as service:
         print("SEVEN_READY", file=events, flush=True)
-        for line in commands:
+        # A separate reader lets an active turn await an approval.
+        from Runtime.approval_channel import Commands
+        from ToolCalling.approval import Grants
+        grants = Grants()
+        channel = Commands(commands, emit)
+        for line in channel:
             kind = "chat"
             try:
                 request = json.loads(line)
                 kind = request["kind"]
                 if kind == "chat":
-                    turn(service, request["text"], emit)
+                    if request["text"].strip() == "/permissions reset":
+                        grants.reset()
+                        emit(kind="reply", text="Cleared all tool grants.", status="completed")
+                    else:
+                        with grants.bind(channel.prompt):
+                            turn(service, request["text"], emit)
+                elif kind == "approval":
+                    continue  # Late or replayed response.
                 elif kind == "hello":
                     from ToolCalling.tool_catalog import registry
                     hour = datetime.now().hour
