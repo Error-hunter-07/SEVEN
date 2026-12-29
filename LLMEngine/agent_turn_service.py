@@ -219,12 +219,19 @@ class AgentTurnService:
         previous = next((m.get("content", "") for m in reversed(request_messages[:-1])
                          if m.get("role") == "user" and m.get("_kind") != "tool_result"), "")
         explicit = is_explicit_request(query)
-        selected = select(query, registry.list_tools(), explicit=explicit, previous=previous)
+        completed = set()
+        def route(names):
+            completed.update(names)
+            return select(query, registry.list_tools(), explicit=explicit,
+                          previous=previous, completed=completed)
+
+        selected = route(())
         routed = selected - {"get_scratchpad_state", "update_scratchpad_state"}
         loop_result = run_agent_loop(
             initial_messages=request_messages, complete=complete,
             explicit_memory=explicit,
             task_tools=selected,
+            reselect=route,
             execute_tools=execute_tools,
             on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
         )

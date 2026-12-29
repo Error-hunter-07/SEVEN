@@ -212,7 +212,7 @@ impl Chat {
     }
     fn toggle(&mut self, name: &'static str, cx: &mut Context<Self>) {
         self.panel = if self.panel == name { "" } else { name };
-        if self.panel == "Activity" && !self.pending && !self.busy {
+        if matches!(self.panel, "Activity" | "Tools") && !self.pending && !self.busy {
             self.refresh();
         }
         cx.notify();
@@ -283,6 +283,35 @@ impl Chat {
                 .child(self.action("Inspect interrupted action", json!({"kind":"resume"}), cx))
                 .child(div().text_color(rgb(MUTED)).child(self.note.clone()));
         } else {
+            // The panel shows only redacted outcomes. Never expose clipboard
+            // text, URLs or other arguments in session activity.
+            if self.panel == "Tools" {
+                body = body.child(self.action(
+                    "Reset tool permissions",
+                    json!({"kind":"reset_permissions"}),
+                    cx,
+                ));
+                if !self.note.is_empty() {
+                    body = body.child(self.note.clone());
+                }
+                let recent = items_of(&self.activity["recent"]);
+                if !recent.is_empty() {
+                    body = body.child(div().text_color(rgb(ACCENT)).child("Recent tool activity"));
+                    for row in recent.iter().take(8) {
+                        let timing = row["ms"]
+                            .as_u64()
+                            .map(|n| format!(" · {n} ms"))
+                            .unwrap_or_default();
+                        body = body.child(div().flex_shrink_0().text_xs().child(format!(
+                            "{} · {}{}",
+                            human(field(row, "name")),
+                            field(row, "status"),
+                            timing
+                        )));
+                    }
+                }
+                body = body.child(div().text_color(rgb(ACCENT)).child("Available tools"));
+            }
             for name in items_of(&self.tools).iter().filter_map(Value::as_str) {
                 if self.panel == "Memory" && !name.contains("memory") {
                     continue;

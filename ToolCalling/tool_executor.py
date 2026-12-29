@@ -60,6 +60,7 @@ def execute_tool_calls(
             tool = registry.get_tool(call.get("tool"))
             # Both wire formats reach this gate before any journal or handler.
             if tool and not authorize(tool, args, turn_id):
+                execution.record(tool.name, "denied")
                 seen[key] = failure("DENIED", "Operation not authorized.").encode()
                 return seen[key]
             if tool and tool.execution_policy and not turn_id:
@@ -73,6 +74,10 @@ def execute_tool_calls(
                 seen[key] = timed(call).encode()
             else:
                 seen[key] = _run_call(call)
+            if tool:
+                # Report journalled work only after the policy has committed.
+                receipt = json.loads(seen[key])
+                execution.record(tool.name, receipt["status"], receipt.get("duration_ms"))
         return seen[key]
 
     api_calls = []
