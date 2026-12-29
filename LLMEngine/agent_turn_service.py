@@ -202,8 +202,16 @@ class AgentTurnService:
             if not planning:
                 stage("generating")
             planning = False
-            return self.complete(messages, memory_context=dynamic_context,
-                                 current_index=len(request_messages) - 1, **kwargs)
+            # A routed planner response is provisional and may be discarded.
+            from LLMEngine.chat_stream import preview
+            hidden = kwargs.get("allowed_tool_names") == frozenset({"update_scratchpad_state"}) and routed
+            token = preview.set(None) if hidden else None
+            try:
+                return self.complete(messages, memory_context=dynamic_context,
+                                     current_index=len(request_messages) - 1, **kwargs)
+            finally:
+                if token is not None:
+                    preview.reset(token)
 
         # Use user context only. Tool output cannot expand the exposed set.
         from ToolCalling.selector import select
@@ -211,10 +219,12 @@ class AgentTurnService:
         previous = next((m.get("content", "") for m in reversed(request_messages[:-1])
                          if m.get("role") == "user"), "")
         explicit = is_explicit_request(query)
+        selected = select(query, registry.list_tools(), explicit=explicit, previous=previous)
+        routed = selected - {"get_scratchpad_state", "update_scratchpad_state"}
         loop_result = run_agent_loop(
             initial_messages=request_messages, complete=complete,
             explicit_memory=explicit,
-            task_tools=select(query, registry.list_tools(), explicit=explicit, previous=previous),
+            task_tools=selected,
             execute_tools=execute_tools,
             on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
         )

@@ -17,6 +17,7 @@ All tool results are truncated to 2000 chars to prevent prompt overflow.
 
 import json
 from .permissions import authorize
+from . import execution
 from .argument_validator import normalize
 from . import tool_execution_service
 from .tool_result import ToolResult, failure
@@ -63,8 +64,13 @@ def execute_tool_calls(
                 return seen[key]
             if tool and tool.execution_policy and not turn_id:
                 return failure("MISSING_TURN", "A recorded turn is required.").encode()
+            def timed(request):
+                return execution.invoke(request, _invoke, turn_id, tool.timeout_seconds)
+
             if turn_id and tool and tool.execution_policy:
-                seen[key] = tool_execution_service.execute(turn_id, call, _invoke, tool.execution_policy)
+                seen[key] = tool_execution_service.execute(turn_id, call, timed, tool.execution_policy)
+            elif tool:
+                seen[key] = timed(call).encode()
             else:
                 seen[key] = _run_call(call)
         return seen[key]
@@ -135,7 +141,14 @@ def _invoke(call: dict) -> ToolResult:
     } if tool.parameters else {}
 
     try:
+        context = execution.current.get()
+        if context:
+            context.check()
         result = tool.func(**normalized_args)
+    except (InterruptedError, TimeoutError) as exc:
+        if tool.execution_policy:
+            return ToolResult("unknown", "Check operation before retrying.")
+        return failure("TIMEOUT" if isinstance(exc, TimeoutError) else "CANCELLED", "Tool stopped.")
     except (TypeError, ValueError) as exc:
         return failure("INVALID_ARGUMENTS", f"Tool failed: {exc}")
     except Exception:
