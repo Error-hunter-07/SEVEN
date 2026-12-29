@@ -25,10 +25,12 @@ def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10):
         if tool.name == "calculate" and re.search(r"\d\s*[-+*/%]\s*\d", query):
             score += 2
         if tool.name in {"update_scratchpad_state", "get_scratchpad_state"}:
-            score += 1
+            score += 50
         if tool.name == "store_semantic_memory" and explicit:
             score += 100
-        if score or matches(query, tool.name):
+        if matches(query, tool.name):
+            score += 20
+        if score:
             ranked.append((-score, tool.name, tool))
     selected = set()
     for _, name, tool in sorted(ranked)[:20]:

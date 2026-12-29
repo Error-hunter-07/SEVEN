@@ -61,7 +61,7 @@ registry.register(
 registry.register(
     Tool(
         name="add_scratchpad_memory_update",
-        tags=("working memory","session","note"),
+        tags=("working memory","session","note","my name","i like","i prefer","i am","remember","मेरा नाम"),
         domain="memory", capability="scratchpad.session",
         execution_policy=SQLiteWritePolicy(),
         description=(
@@ -164,7 +164,7 @@ registry.register(
 registry.register(
     Tool(
         name="search_episodic_memory",
-        tags=("conversation","conversations","discussed","previous","last time","yesterday","recall","बात"),
+        tags=("conversation","conversations","discussed","previous","last time","yesterday","recall","spoke","talked","बात"),
         domain="memory", capability="memory.recall",
         description=(
             "Recall what happened in a PAST CONVERSATION — a process, decision, sequence of "

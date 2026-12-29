@@ -217,7 +217,7 @@ class AgentTurnService:
         from ToolCalling.selector import select
         from ToolCalling.tool_catalog import registry
         previous = next((m.get("content", "") for m in reversed(request_messages[:-1])
-                         if m.get("role") == "user"), "")
+                         if m.get("role") == "user" and m.get("_kind") != "tool_result"), "")
         explicit = is_explicit_request(query)
         selected = select(query, registry.list_tools(), explicit=explicit, previous=previous)
         routed = selected - {"get_scratchpad_state", "update_scratchpad_state"}

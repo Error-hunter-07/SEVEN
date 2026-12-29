@@ -117,7 +117,7 @@ def serve(application, commands, events):
                     period = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
                     name = os.getenv("SEVEN_DISPLAY_NAME") or Path.home().name.title()
                     emit(kind="hello", greeting=f"Good {period}" + (f", {name}" if name else "") + ".",
-                         tools=[tool.name for tool in registry.list_tools()])
+                         tools=[tool.name for tool in registry.list_tools() if tool.enabled])
                 elif kind in {"activity", "retry", "sleep"}:
                     emit(**activity(request))
                 elif kind == "resume":

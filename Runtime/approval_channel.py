@@ -29,7 +29,8 @@ class Commands:
             yield line
 
     def prompt(self, req, reusable):
-        self.emit(kind="approval", id=req.id, tool=req.name, target=req.target, reusable=reusable)
+        from ToolCalling.approval import describe
+        self.emit(kind="approval", id=req.id, tool=req.name, target=describe(req), reusable=reusable)
         while time.monotonic() < req.expires:
             try:
                 line = self.lines.get(timeout=max(0, req.expires - time.monotonic()))

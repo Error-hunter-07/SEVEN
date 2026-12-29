@@ -6,6 +6,15 @@ import time
 from .permissions import approver
 
 
+def describe(req):
+    # A read with no arguments still has a real privacy impact.
+    if req.capability == "clipboard.read":
+        return "Share up to 1,200 clipboard characters with SEVEN. Text may enter chat history and memory."
+    if req.capability == "url.open":
+        return "Launch your browser and contact this address? " + req.target
+    return req.target
+
+
 class Grants:
     def __init__(self, path=None):
         self.path = path or Path.home() / ".seven" / "tool-grants.json"
@@ -49,5 +58,5 @@ class Grants:
 
 def cli_prompt(req, reusable):
     choices = "once/session/always" if reusable else "once"
-    print(f"Allow {req.name} {ascii(req.target)}? Expires in 60 seconds.")
+    print(f"Allow {req.name} {ascii(describe(req))}? Expires in 60 seconds.")
     return input(f"Type {choices} to allow, Enter to deny: ").strip()
