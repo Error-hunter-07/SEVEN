@@ -41,6 +41,14 @@ pub fn copy(id: impl Into<ElementId>, text: SharedString) -> Stateful<Div> {
     })
 }
 pub fn progress(event: &Value, start: Instant, window: &Window, animate: bool) -> impl IntoElement {
+    // Both layouts show plain text until the complete Markdown is available.
+    if field(event, "kind") == "preview" && !field(event, "text").is_empty() {
+        return div()
+            .w_full()
+            .py_2()
+            .text_color(rgb(0xe6e7ea))
+            .child(field(event, "text").to_owned());
+    }
     let stage = field(event, "stage");
     let tools = items_of(&event["tools"]);
     let search = tools.first().and_then(Value::as_str) == Some("search_semantic_memory");

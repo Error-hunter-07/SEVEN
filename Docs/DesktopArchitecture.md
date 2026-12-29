@@ -80,7 +80,7 @@ Rust launches the project interpreter with `-u -m Runtime.desktop`. Python reser
 | Python → Rust | `{"kind":"progress","stage":"planning","tools":[]}` | Agent progress |
 | Python → Rust | `{"kind":"reply","text":"12.","status":"completed","actions":[],"memories":[],"warnings":[],"persistence":"saved","turn":"example"}` | Completed turn |
 
-Startup labels precede the readiness marker. The adapter calls `ask_result` and emits progress and structured receipts. JSON escaping preserves Unicode and line boundaries. The protocol has no token streaming or cancellation. See the [desktop controls and protocol](../Desktop/README.md) for maintenance commands.
+Startup labels precede the readiness marker. The adapter calls `ask_result` and emits progress and structured receipts. The desktop opts into llama.cpp server-sent events. Provisional plain-text snapshots share the progress area until the final reply replaces them. Tool argument fragments stay in the backend until generation finishes. JSON escaping preserves Unicode and line boundaries. Chat cancellation remains unsupported. See the [desktop controls and protocol](../Desktop/README.md) for maintenance commands.
 
 ## Troubleshooting
 

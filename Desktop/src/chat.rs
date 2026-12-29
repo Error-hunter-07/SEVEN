@@ -138,6 +138,16 @@ impl Chat {
                 self.tools = event["tools"].clone();
                 self.refresh();
             }
+            // Only the terminal reply creates a message and triggers speech.
+            "preview" if self.pending => {
+                if self.at_end() {
+                    self.scroll.scroll_to_bottom();
+                }
+                if self.quick_scroll.offset().y + self.quick_scroll.max_offset().y < px(38.) {
+                    self.quick_scroll.scroll_to_bottom();
+                }
+                self.progress = event;
+            }
             "progress" => self.progress = event,
             "activity" => {
                 if !field(&event, "note").is_empty() {
