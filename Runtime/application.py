@@ -56,7 +56,10 @@ def _running_application(*, require_chroma=False, on_stage=None):
             try:
                 working_memory_lifecycle.start()
                 episodic_memory_lifecycle.start()
-                yield service
+                # Reminders share the application's exclusive session lifetime.
+                from Runtime.reminders import running
+                with running():
+                    yield service
             finally:
                 try:
                     _flush_session(service)
