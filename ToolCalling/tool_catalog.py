@@ -15,6 +15,7 @@ registry = ToolRegistry()
 registry.register(
     Tool(
         name="update_scratchpad_summary",
+        domain="memory", capability="scratchpad.session",
         description="Appends text to the scratchpad conversation summary.",
         parameters={"summary_text": "str - The summary text to append."},
         func=scratchpad_tool.update_scratchpad_summary
@@ -25,6 +26,7 @@ registry.register(
 registry.register(
     Tool(
         name="update_scratchpad_state",
+        domain="memory", capability="scratchpad.session",
         description=(
             "Updates a single key inside the scratchpad state. "
             "Use this to track goals, steps, notes, errors, and active tools. "
@@ -47,6 +49,7 @@ registry.register(
 registry.register(
     Tool(
         name="get_scratchpad_state",
+        domain="memory", capability="scratchpad.session",
         description="Returns the full current scratchpad state including planning, execution, reflection, and tool_outputs sections.",
         parameters={},
         func=scratchpad_tool.get_scratchpad_state
@@ -57,6 +60,7 @@ registry.register(
 registry.register(
     Tool(
         name="add_scratchpad_memory_update",
+        domain="memory", capability="scratchpad.session",
         execution_policy=SQLiteWritePolicy(),
         description=(
                 "Inserts or updates a working memory entry. "
@@ -84,6 +88,7 @@ registry.register(
 registry.register(
     Tool(
         name="get_scratchpad_retrieved_context",
+        domain="memory", capability="scratchpad.session",
         description="Fetches memory context into the scratchpad. Use to pull working memory before reasoning over it.",
         parameters={
             "working_memory_only": "bool - True to fetch the latest working memory row",
@@ -102,6 +107,7 @@ registry.register(
 registry.register(
     Tool(
         name="store_semantic_memory",
+        domain="memory", capability="memory.explicit",
         execution_policy=VectorWritePolicy(),
         description=(
             "Save an important long-term memory fact about the user. "
@@ -124,6 +130,7 @@ registry.register(
 registry.register(
     Tool(
         name="search_semantic_memory",
+        domain="memory", capability="memory.recall",
         description=(
             "Search long-term memory for a SINGLE STANDING FACT about the user — "
             "their background, skills, preferences, or a specific piece of information. "
@@ -153,6 +160,7 @@ registry.register(
 registry.register(
     Tool(
         name="search_episodic_memory",
+        domain="memory", capability="memory.recall",
         description=(
             "Recall what happened in a PAST CONVERSATION — a process, decision, sequence of "
             "events, or the reasoning behind a choice. Use this when the user asks what was "
@@ -175,6 +183,7 @@ registry.register(
 registry.register(
     Tool(
         name="browse_episodic_memory",
+        domain="memory", capability="memory.recall",
         description=(
             "Browse episodic memory by a specific access pattern instead of a topic search — "
             "use this when the user wants recent history, the earliest sessions, everything "
@@ -199,6 +208,7 @@ registry.register(
 registry.register(
     Tool(
         name="query_knowledge_graph",
+        domain="memory", capability="memory.recall",
         description=(
             "Look up ENTITIES and their RELATIONSHIPS in the Knowledge Graph — "
             "e.g. \"who is Mira\", \"what does Seven know about the lighthouse\", "
