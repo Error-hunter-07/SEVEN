@@ -27,3 +27,4 @@ class Tool:
     capability: str = ""
     tags: tuple[str, ...] = ()
     enabled: bool = True
+    timeout_seconds: float = 10.0

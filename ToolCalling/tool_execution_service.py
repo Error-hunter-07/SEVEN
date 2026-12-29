@@ -11,7 +11,13 @@ def _record(key, result):
 
 
 def execute(turn_id, call, invoke, policy):
-    key, previous = executions.claim_tool_execution(turn_id, call["tool"], call["arguments"])
+    # Keep raw operating-system targets out of persistent execution metadata.
+    from .execution_policies.external import ExternalAction
+    arguments = call["arguments"]
+    if isinstance(policy, ExternalAction):
+        import hashlib
+        arguments = {"digest": hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()}
+    key, previous = executions.claim_tool_execution(turn_id, call["tool"], arguments)
     if previous:
         return previous["result"] or ToolResult("unknown", "Check interrupted write before retrying.").encode()
     result = policy.execute(key, turn_id, lambda: invoke(call), lambda outcome: _record(key, outcome))

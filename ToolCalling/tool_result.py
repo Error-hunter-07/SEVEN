@@ -12,6 +12,9 @@ class ToolResult:
     retryable: bool = False
     record_id: str | None = None
     truncated: bool = False
+    # Defaults preserve old journal records on recovery.
+    execution_id: str | None = None
+    duration_ms: int | None = None
 
     def encode(self):
         payload = asdict(self)
