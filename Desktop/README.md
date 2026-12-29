@@ -26,17 +26,21 @@ For optional Hindi and English dictation and spoken replies, see the
 
 ## Desktop protocol
 
-Rust owns the view and launches one project Python child. Each UTF-8 line on stdin is a JSON
+Rust owns the view and launches the Python chat worker. Each UTF-8 line on stdin is a JSON
 object with a kind. Python emits startup objects followed by the literal SEVEN_READY line.
 Subsequent stdout lines are JSON events. Stderr is separate. EOF ends the session.
 
 | Request | Events |
 | --- | --- |
 | hello | greeting and registered tool names |
-| chat with text | progress events then a reply with text, status, persistence, actions, warnings and verified memory changes |
+| chat with text | progress and optional preview events, then one reply with text, status, persistence, actions, warnings and verified memory changes |
 | activity | failed jobs and queue counts |
 | retry with id, sleep | activity with a result note |
 | resume with optional id | resume report |
+
+Each `preview.text` replaces the pending plain-text draft in both layouts. A later
+progress event can replace it when the model requests tools. Only `reply` creates
+a transcript entry, renders Markdown and starts optional speech playback.
 
 The child serializes turns and maintenance. Idle queue snapshots refresh every five seconds.
 Full replies use GPUI Kit Markdown. Remote images are disabled and only HTTP(S) links open

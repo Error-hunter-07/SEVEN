@@ -59,7 +59,13 @@ def turn(service, text, emit):
         elif event.status in {"retrieving", "planning", "generating", "executing", "reviewing"}:
             emit(kind="progress", stage=event.status, tools=event.tool_names)
 
-    result = service.ask_result(text, progress_callback=progress)
+    # Scope provisional text to this turn, including exceptional exits.
+    from LLMEngine.chat_stream import preview
+    token = preview.set(lambda value: emit(kind="preview", text=value))
+    try:
+        result = service.ask_result(text, progress_callback=progress)
+    finally:
+        preview.reset(token)
     memories = []
     if ("store_semantic_memory", "succeeded") in result.actions:
         try:
