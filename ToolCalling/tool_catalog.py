@@ -15,6 +15,7 @@ registry = ToolRegistry()
 registry.register(
     Tool(
         name="update_scratchpad_summary",
+        tags=("summary","summarize"),
         domain="memory", capability="scratchpad.session",
         description="Appends text to the scratchpad conversation summary.",
         parameters={"summary_text": "str - The summary text to append."},
@@ -60,6 +61,7 @@ registry.register(
 registry.register(
     Tool(
         name="add_scratchpad_memory_update",
+        tags=("working memory","session","note"),
         domain="memory", capability="scratchpad.session",
         execution_policy=SQLiteWritePolicy(),
         description=(
@@ -88,6 +90,7 @@ registry.register(
 registry.register(
     Tool(
         name="get_scratchpad_retrieved_context",
+        tags=("context","recall","remember"),
         domain="memory", capability="scratchpad.session",
         description="Fetches memory context into the scratchpad. Use to pull working memory before reasoning over it.",
         parameters={
@@ -130,6 +133,7 @@ registry.register(
 registry.register(
     Tool(
         name="search_semantic_memory",
+        tags=("remember","recall","memory","my","mine","preferences","know about","याद","मेरा","मेरी"),
         domain="memory", capability="memory.recall",
         description=(
             "Search long-term memory for a SINGLE STANDING FACT about the user — "
@@ -160,6 +164,7 @@ registry.register(
 registry.register(
     Tool(
         name="search_episodic_memory",
+        tags=("conversation","conversations","discussed","previous","last time","yesterday","recall","बात"),
         domain="memory", capability="memory.recall",
         description=(
             "Recall what happened in a PAST CONVERSATION — a process, decision, sequence of "
@@ -183,6 +188,7 @@ registry.register(
 registry.register(
     Tool(
         name="browse_episodic_memory",
+        tags=("yesterday","sessions","conversation","history","last week","कल"),
         domain="memory", capability="memory.recall",
         description=(
             "Browse episodic memory by a specific access pattern instead of a topic search — "
@@ -208,6 +214,7 @@ registry.register(
 registry.register(
     Tool(
         name="query_knowledge_graph",
+        tags=("relationship","related","who","connection","graph","कौन"),
         domain="memory", capability="memory.recall",
         description=(
             "Look up ENTITIES and their RELATIONSHIPS in the Knowledge Graph — "
