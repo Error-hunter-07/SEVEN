@@ -34,5 +34,6 @@ The diagrams describe the current single-session application. Select a diagram t
 - [Tool selection](ToolOrchestration.md)
 - [Tool execution and recovery](ToolExecution.md)
 - [Workspace, productivity and integration tools](ToolDomains.md)
+- [Optional tool groups and permissions](ToolExtensions.md)
 - [Proposed tool permissions, orchestration and execution](PlannedToolArchitecture.md)
 - [Project setup](../setup.md)

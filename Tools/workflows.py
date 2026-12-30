@@ -1,23 +1,13 @@
 """Local item mutations use the same SQLite receipt transaction as existing tasks."""
 import json
-import time
-from Database import local_db
+from Database import personal_items_db_client as items
 from . import productivity as p
 from .extensions import expose
 
 
-def _change(sql, *args):
-    db = local_db.get_connection()
-    if db.execute(sql, args).rowcount != 1:
-        raise ValueError("No matching active item")
-    db.commit()
-    return "Updated"
-
-
 def _update(kind, item_id, text):
     p.validate(kind, dict(item_id=item_id, text=text))
-    return _change("UPDATE personal_items SET body=? WHERE kind=? AND id=? AND state='active'",
-                   text, kind, item_id)
+    return items.update(kind,item_id,text)
 
 
 @expose("update task|edit task|task", "change")
@@ -35,7 +25,7 @@ def update_note(item_id: int, text: str):
 @expose("delete note|remove note", "destructive")
 def delete_note(item_id: int):
     """Delete a note by ID. Copies may remain in history."""
-    return _change("DELETE FROM personal_items WHERE kind='note' AND id=?", item_id)
+    return items.delete(item_id)
 
 
 @expose("recurring|daily|weekly|every", "change")
@@ -51,9 +41,7 @@ def create_recurring_reminder(text: str, at: str, days: int = 1):
 def snooze_reminder(item_id: int, minutes: int):
     """Reschedule a pending or submitted notification from now."""
     p.validate("timer", dict(minutes=minutes))
-    return _change("""UPDATE personal_items SET due=?, state='active' WHERE id=?
-        AND kind IN ('timer','reminder','repeat1','repeat7') AND state IN ('active','submitted')""",
-        time.time()+minutes*60, item_id)
+    return items.snooze(item_id,minutes)
 
 
 @expose("checklist|check list", "change")
@@ -83,8 +71,7 @@ def _step(name, args):
 @expose("briefing|daily overview")
 def get_daily_briefing(city: str = ""):
     """Read pending tasks and reminders. Optionally request weather separately."""
-    rows = local_db.get_connection().execute("""SELECT kind,body,due FROM personal_items
-        WHERE state='active' AND kind NOT IN ('note','routine') ORDER BY due IS NULL,due LIMIT 8""")
+    rows = items.briefing()
     return {"items":[(k,t,p._display(d)) for k,t,d in rows],
             "weather":_step("get_weather", {"city":city}) if city else None}
 
@@ -116,8 +103,7 @@ def create_routine(title: str, steps: str):
 def run_routine(item_id: int):
     """Run saved steps with individual policy checks. Stop at first refusal."""
     from ToolCalling.tool_result import ToolResult
-    row = local_db.get_connection().execute(
-        "SELECT body FROM personal_items WHERE kind='routine' AND id=?", (item_id,)).fetchone()
+    row = items.routine(item_id)
     title, steps = json.loads(row[0])
     results = []
     for name, args in _steps(steps):
