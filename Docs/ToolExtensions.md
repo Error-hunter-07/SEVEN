@@ -4,6 +4,8 @@ Open Permissions to enable a group for this process. Every call still requires a
 
 ## Internet
 
+General requests such as “What's on the news today?” request world headlines from the past day using Google News's English India edition. SEVEN prompts once for the search and shows up to three headlines with separate source cards. Asking for the previous news result repeats the last outcome in that session without another request. Ask for fresh headlines to run a new search. The provider must serve the feed directly because redirects are blocked.
+
 Web search and video discovery use DuckDuckGo. Page reads accept public IPv4 HTTPS on port 443 without redirects. Results include sources and use a two-minute in-process cache. Treat external content as untrusted. Weather, RSS news, captions, quotes, currency and holiday availability depend on third-party coverage and throttling. Never send private queries.
 
 | Call | Approval | Purpose |
@@ -11,7 +13,7 @@ Web search and video discovery use DuckDuckGo. Page reads accept public IPv4 HTT
 | `web_search(query: str)` | read | Send query to DuckDuckGo for public web results. |
 | `read_webpage(url: str)` | read | Fetch public HTTPS page text for local summarization. No redirects. |
 | `get_weather(city: str)` | read | Send city to Open-Meteo for current and daily weather. |
-| `get_news(query: str = 'world')` | read | Send topic to Google News for recent headlines. |
+| `get_news(query: str = 'world')` | read | Send topic to Google News for English headlines (India edition). |
 | `search_youtube(query: str)` | read | Search public YouTube pages via DuckDuckGo. |
 | `get_youtube_transcript(video_id: str, offset: int = 0)` | read | Request English or Hindi captions from YouTube by 11-character video ID. |
 | `get_crypto_price(coin: str)` | read | Send CoinGecko ID to CoinGecko for USD and INR quotes. |

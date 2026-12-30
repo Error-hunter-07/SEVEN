@@ -180,18 +180,61 @@ def get_weather(city: str):
 
 @expose("news|headlines|समाचार")
 def get_news(query: str = "world"):
-    """Send topic to Google News for recent headlines."""
+    """Send topic to Google News for English headlines (India edition)."""
+    from xml.etree.ElementTree import ParseError
+
+    from defusedxml.common import DefusedXmlException
     from defusedxml.ElementTree import fromstring
 
+    from ToolCalling.tool_result import failure
+
+    # Without an edition Google redirects to a localized feed. Keep redirects
+    # disabled and address the final RSS endpoint directly.
     url = "https://news.google.com/rss/search"
-    articles = [
-        (i.findtext("title"), i.findtext("pubDate"), i.findtext("link"))
-        for i in fromstring(_get(url, q=query)).findall(".//item")
-        if i.findtext("title") and i.findtext("link")
-    ][:3]
-    return _result(
-        url, articles, provider=True, result_link=articles[0][2] if articles else None
-    )
+    try:
+        feed = fromstring(_get(url, q=query, hl="en-IN", gl="IN", ceid="IN:en"))
+    except (TimeoutError, urllib3.exceptions.TimeoutError):
+        return failure("TIMEOUT", "Google News timed out. No headlines were retrieved.")
+    except (
+        ValueError,
+        OSError,
+        urllib3.exceptions.HTTPError,
+        ParseError,
+        DefusedXmlException,
+    ):
+        return failure(
+            "UNAVAILABLE", "Google News was unavailable. No headlines were retrieved."
+        )
+    articles = []
+    cards = sources.get()
+    for item in feed.findall("./channel/item"):
+        title = " ".join((item.findtext("title") or "").split())
+        link = item.findtext("link") or ""
+        if (
+            not title
+            or not link.startswith("https://news.google.com/rss/articles/")
+            or not link.isprintable()
+        ):
+            continue
+        # Google article URLs can individually exceed the tool result budget.
+        # Keep full links in the UI and only concise evidence in model context.
+        articles.append(
+            {"title": title[:240], "published": (item.findtext("pubDate") or "")[:48]}
+        )
+        if cards is not None:
+            cards.append(
+                {
+                    "id": len(cards) + 1,
+                    "url": link,
+                    "kind": "Headline",
+                    "provider": "news.google.com",
+                }
+            )
+        if len(articles) == 3:
+            break
+    if not articles:
+        return failure("NO_RESULTS", "Google News returned no matching headlines.")
+    return {"source": url, "untrusted_external_data": articles}
 
 
 @expose("youtube|videos|video")

@@ -620,3 +620,53 @@ def test_upgrade_failed_series_without_replaying():
     (occurrence,) = items.search(f"Reminder #{item}")
     assert occurrence["state"] == "failed"
     assert not items.due(time.time())
+
+
+@pytest.mark.parametrize("scenario", ["success", "redirect", "deny"])
+def test_news_session_no_repeat_approval(monkeypatch, scenario):
+    from Runtime.desktop import turn
+    from Tools import internet
+
+    requests = []
+
+    def feed(url, **params):
+        requests.append(params)
+        if scenario == "redirect":
+            raise ValueError("Source unavailable or redirected")
+        rows = "".join(
+            f"<item><title>Headline {i}</title><link>https://news.google.com/rss/articles/{i}{'a' * 850}</link></item>"
+            for i in range(3)
+        )
+        return f"<rss><channel>{rows}</channel></rss>".encode()
+
+    monkeypatch.setattr(internet, "_get", feed)
+    prompt = Mock(return_value=scenario != "deny")
+    token = approver.set(prompt)
+    model = Mock(side_effect=AssertionError("No planning needed"))
+    service = agent.AgentTurnService(uuid4().hex, complete=model)
+    events = []
+    try:
+        for text in (
+            "whats on the news today seven?",
+            "what was the result of the news",
+        ):
+            turn(service, text, lambda **e: events.append(e))
+    finally:
+        approver.reset(token)
+    first, second = [e for e in events if e["kind"] == "reply"]
+    model.assert_not_called()
+    prompt.assert_called_once()
+    assert not second["sources"]
+    if scenario == "deny":
+        assert not requests and "declined" in second["text"]
+    else:
+        assert requests == [
+            {"q": "world when:1d", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"}
+        ]
+    if scenario == "success":
+        assert len(first["sources"]) == 3
+        assert first["status"] == "completed" and "Headline 2" in first["text"]
+        assert second["text"] == first["text"]
+    else:
+        assert first["status"] == "partial" and not first["sources"]
+        assert "Headline" not in second["text"]

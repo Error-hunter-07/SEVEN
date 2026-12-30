@@ -35,11 +35,26 @@ class TurnResult:
     finish_reason: str | None = None
 
 
+def _news_text(result):
+    """Only show feed evidence, never a model guess about a failed request."""
+    if result["status"] != "succeeded":
+        return result["message"]
+    import html
+    rows = result["data"]["untrusted_external_data"]
+    lines = []
+    for row in rows:
+        title = html.escape(row["title"])
+        title = re.sub(r"([\\*_`\[\]])", r"\\\1", title)
+        lines.append(f"- {title}")
+    return "Google News · India edition\n\n" + "\n".join(lines)
+
+
 class AgentTurnService:
     def __init__(self, session_id, complete=request_completion):
         self.session_id = session_id
         self.complete = complete
         self.pending_chunk = []
+        self.last_news = None
 
         self.context = SessionContext(session_id)
 
@@ -76,8 +91,10 @@ class AgentTurnService:
                 for call, value in zip(calls, results.values(), strict=True):
                     outcome = json.loads(value)
                     identity = signature(call)
+                    name = call.get("tool") or call["function"]["name"]
+                    if name == "get_news":
+                        self.last_news = _news_text(outcome)
                     if progress:
-                        name = call.get("tool") or call["function"]["name"]
                         try:
                             status = "blocked" if outcome.get("error_code") == "DENIED" else outcome["status"]
                             progress(AgentProgress(0, "receipt", status, (name,)))
@@ -202,18 +219,66 @@ class AgentTurnService:
                 else:
                     answer = str(pages or "")
                 answer = answer or "No matching Wikipedia pages found."
-            return AgentLoopResult(answer, [{"role":"assistant","content":answer}], 1,
-                                   tool_names=["search_wikipedia"], status="completed" if ok else "partial")
+            return AgentLoopResult(
+                answer,
+                [{"role": "assistant", "content": answer}],
+                1,
+                tool_names=["search_wikipedia"],
+                status="completed" if ok else "partial",
+            )
 
-        # Keep offline fallback only while news retrieval is disabled.
-        from ToolCalling.tool_catalog import registry
-        if not registry.get_tool("get_news").enabled and re.fullmatch(
-            r"(?:(?:okay|please|seven)[, ]+)*(?:(?:tell me|show me|get|fetch|read|give me) )?"
-            r"(?:some |the )?(?:latest|breaking|current|today['’]s) (?:news|headlines)"
-            r"(?: (?:on|from) (?:the )?internet)?[.?!]?", query.strip(), re.I
+        # A request for the previous result must never start another network call.
+        normalized = " ".join(query.casefold().replace("’", "'").split()).strip(" ?!.")
+        normalized = re.sub(r"[, ]+seven$", "", normalized)
+        if re.fullmatch(
+            r"(?:what (?:was|is) the result of (?:the )?news|repeat (?:the )?(?:news|headlines))",
+            normalized,
         ):
-            answer = "I don't have a live news source. Send an article or paste its text and I can summarize it."
-            return AgentLoopResult(answer, [{"role": "assistant", "content": answer}], 0)
+            answer = (
+                self.last_news or "There is no previous news result in this session."
+            )
+            return AgentLoopResult(
+                answer, [{"role": "assistant", "content": answer}], 0
+            )
+
+        if re.fullmatch(
+            r"(?:(?:okay|please|seven)[, ]+)*(?:(?:tell me|show me|get|fetch|read|give me|what(?:'s|s| is) on|what are) )?"
+            r"(?:some )?(?:the )?(?:(?:latest|breaking|current|today's|world) )?(?:news|headlines)"
+            r"(?: today)?(?: (?:on|from) (?:the )?internet)?",
+            normalized,
+        ):
+            from ToolCalling.tool_catalog import registry
+            from ToolCalling.selector import select
+
+            if not registry.get_tool("get_news").enabled:
+                answer = "I don't have a live news source enabled. Open Permissions and enable Internet."
+                return AgentLoopResult(
+                    answer, [{"role": "assistant", "content": answer}], 0
+                )
+            stage("executing")
+            call = {
+                "id": "news",
+                "type": "function",
+                "function": {
+                    "name": "get_news",
+                    "arguments": json.dumps({"query": "world when:1d"}),
+                },
+            }
+            result = json.loads(
+                execute_tools(
+                    text="",
+                    allowed_tool_names=select(query, registry.list_tools()),
+                    native_tool_calls=[call],
+                )["news"]
+            )
+            answer = _news_text(result)
+            return AgentLoopResult(
+                answer,
+                [{"role": "assistant", "content": answer}],
+                1,
+                tool_names=["get_news"],
+                status="completed" if result["status"] == "succeeded" else "partial",
+            )
 
         # Explicit absolute volume commands already identify the action and
         # target. Prompt immediately instead of waiting for multiple model
