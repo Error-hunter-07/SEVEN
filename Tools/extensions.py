@@ -4,7 +4,7 @@ from importlib import import_module
 from ToolCalling.tool_definition import Tool
 from ToolCalling.execution_policies.external import ExternalAction
 
-GROUPS = ["internet"]
+GROUPS = ["windows", "internet"]
 
 
 def expose(tags, effect="read"):
