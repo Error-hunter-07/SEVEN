@@ -17,3 +17,7 @@ Playback uses the current Windows media session. Signed seek values move relativ
 ## documents
 
 Set SEVEN_DOCUMENT_ROOT before launch to a dedicated local folder, otherwise use ~/.seven/workspace. Use slash-separated relative names. Search scans up to 500 top-level entries. Documents are limited to 16 MB. Summaries extract five sentences from up to 100k characters or 25 PDF pages. ZIP extraction requires flat supported names and a new destination. Use trusted documents only. Interrupted writes may leave partial output.
+
+## workflows
+
+Daily and weekly reminders repeat at fixed elapsed intervals. Missed periods coalesce. Checklists create individually completable tasks. Save routines as a JSON list, for example `[{"tool":"start_timer","arguments":{"minutes":25}}]`. Up to five allowlisted steps run through normal dispatch. A failed step stops later actions without undoing prior steps. Briefing weather needs the internet group.
