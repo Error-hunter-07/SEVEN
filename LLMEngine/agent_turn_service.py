@@ -200,9 +200,9 @@ class AgentTurnService:
             return AgentLoopResult(answer, [{"role":"assistant","content":answer}], 1,
                                    tool_names=["search_wikipedia"], status="completed" if ok else "partial")
 
-        # The catalog currently has no live news source. Don't spend the
-        # scratchpad budget pretending Wikipedia can supply current headlines.
-        if re.fullmatch(
+        # Keep offline fallback only while news retrieval is disabled.
+        from ToolCalling.tool_catalog import registry
+        if not registry.get_tool("get_news").enabled and re.fullmatch(
             r"(?:(?:okay|please|seven)[, ]+)*(?:(?:tell me|show me|get|fetch|read|give me) )?"
             r"(?:some |the )?(?:latest|breaking|current|today['’]s) (?:news|headlines)"
             r"(?: (?:on|from) (?:the )?internet)?[.?!]?", query.strip(), re.I
