@@ -32,6 +32,7 @@ class Grants:
         self.path = path or Path.home() / ".seven" / "tool-grants.json"
         self.session = set()
         self.handles = {}
+        self.blocked_sites = set()
 
     def _saved(self):
         if not self.path.exists():
@@ -66,6 +67,7 @@ class Grants:
     def reset(self):
         self.handles.clear()
         self.session.clear()
+        self.blocked_sites.clear()
         self.path.unlink(missing_ok=True)
 
     def decide(self, req, prompt):
@@ -76,8 +78,20 @@ class Grants:
             saved = self._saved()
             if key in self.session or key in saved:
                 return True
+        site = None
+        if req.name == "read_webpage":
+            from urllib.parse import urlsplit
+            site = urlsplit(json.loads(req.target)["url"]).hostname
+            if not site:
+                return False
+            site = site.encode("idna").decode().rstrip(".").lower()
+            if site in self.blocked_sites:
+                return False
         choice = prompt(req, reusable)
         if time.monotonic() >= req.expires:
+            return False
+        if site and choice == "block_site":
+            self.blocked_sites.add(site)
             return False
         if choice == "timeout":
             raise TimeoutError

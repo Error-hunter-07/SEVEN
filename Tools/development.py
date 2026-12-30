@@ -37,7 +37,7 @@ def _source(filename):
 @expose("projects|repositories")
 def list_projects():
     """List approved development projects in SEVEN."""
-    return ["SEVEN", "Desktop"]
+    return [str(ROOT), str(ROOT / "Desktop")]
 
 
 @expose("code|implementation|function")

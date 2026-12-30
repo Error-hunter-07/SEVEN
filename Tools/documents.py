@@ -19,13 +19,15 @@ def _path(name, folder=False):
     p = ROOT
     for part in parts:
         if (not re.fullmatch(r"[\w][\w .()-]{0,120}", part) or part.endswith((" ", "."))
-                or Path(part).is_reserved()):
+                or re.match(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]) *(?:\.|$)",part,re.I)):
             raise ValueError("Use plain relative names")
         if p.is_symlink() or p.is_junction():
             raise ValueError("Links unsupported")
         p = p / part
     if p.is_symlink() or p.is_junction() or not p.resolve().is_relative_to(ROOT.resolve()):
         raise ValueError("Outside document root")
+    if folder and "." in parts[-1]:
+        raise ValueError("Use a plain folder name")
     if not folder and p.suffix.lower() not in FORMATS:
         raise ValueError("Unsupported format")
     if p.exists() and (p.stat().st_nlink > 1 or p.stat().st_size > 16000000):
@@ -152,7 +154,11 @@ def copy_file(source: str, destination: str):
 def move_file(source: str, destination: str):
     """Move document to an unused relative path."""
     a, b = _pair(source, destination)
-    a.rename(b)
+    if os.name == 'nt':
+        a.rename(b)
+    else:
+        os.link(a,b)
+        a.unlink()
     return "Moved"
 
 

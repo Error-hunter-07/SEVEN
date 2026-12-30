@@ -1,4 +1,5 @@
 """Storage operations share the existing thread-local transaction boundary."""
+import time
 from Database import local_db
 
 
@@ -43,3 +44,36 @@ def transition(item_id, before, after):
                          (after,item_id,before))
     db.commit()
     return updated.rowcount
+
+
+def _change(sql, *args):
+    db = local_db.get_connection()
+    if db.execute(sql, args).rowcount != 1:
+        raise ValueError("No matching active item")
+    db.commit()
+    return "Updated"
+
+
+def update(kind,item_id,text):
+    return _change("UPDATE personal_items SET body=? WHERE kind=? AND id=? AND state='active'",
+                   text, kind, item_id)
+
+
+def delete(item_id):
+    return _change("DELETE FROM personal_items WHERE kind='note' AND id=?", item_id)
+
+
+def snooze(item_id,minutes):
+    return _change("""UPDATE personal_items SET due=?, state='active' WHERE id=?
+        AND kind IN ('timer','reminder','repeat1','repeat7') AND state IN ('active','submitted')""",
+        time.time()+minutes*60, item_id)
+
+
+def briefing():
+    return local_db.get_connection().execute("""SELECT kind,body,due FROM personal_items
+        WHERE state='active' AND kind NOT IN ('note','routine') ORDER BY due IS NULL,due LIMIT 8""")
+
+
+def routine(item_id):
+    return local_db.get_connection().execute(
+        "SELECT body FROM personal_items WHERE kind='routine' AND id=?", (item_id,)).fetchone()

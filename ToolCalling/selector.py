@@ -12,7 +12,8 @@ def matches(query, tag):
 
 def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10, completed=()):
     # Only read dependencies may be added after successful operations.
-    follow = {"list_directory":"read_file", "create_file":"read_file",
+    follow = {"search_files":"get_file_metadata", "list_audio_devices":"switch_audio_device",
+              "web_search":"read_webpage", "search_youtube":"get_youtube_transcript","list_directory":"read_file", "create_file":"read_file",
               "set_volume":"get_volume", "create_task":"list_items",
               "create_reminder":"list_items", "start_timer":"list_items"}
     related = {follow[name] for name in completed if name in follow}
@@ -27,6 +28,8 @@ def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10, 
         if tool.capability == "memory.explicit" and not explicit:
             continue
         score = sum(1 for tag in tool.tags if matches(query, tag))
+        if tool.capability.startswith("extension.") and matches(query, tool.name.replace("_", " ")):
+            score += 5
         if tool.name in related:
             score += 3
         if tool.name == "calculate" and re.search(r"\d\s*[-+*/%]\s*\d", query):

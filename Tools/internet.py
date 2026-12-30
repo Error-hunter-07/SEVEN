@@ -1,4 +1,5 @@
 """HTTPS only. Resolve once and pin the connection to a public IP."""
+from contextvars import ContextVar
 import json
 import re
 import socket
@@ -8,6 +9,9 @@ from functools import lru_cache
 import time
 import urllib3
 from .extensions import expose
+
+
+sources = ContextVar("source_cards", default=None)
 
 
 @lru_cache(maxsize=12)
@@ -37,6 +41,9 @@ def _get(url, **params):
 
 
 def _result(url, data):
+    cards = sources.get()
+    if cards is not None and url not in cards:
+        cards.append(url)
     return {"source": url, "untrusted_external_data": data}
 
 

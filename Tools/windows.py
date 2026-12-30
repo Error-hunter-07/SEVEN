@@ -70,13 +70,6 @@ def close_application(title: str):
     return "Close requested"
 
 
-@expose("battery|charging")
-def get_battery_status():
-    """Read battery charge and AC state."""
-    b = psutil.sensors_battery()
-    return b._asdict() if b else "No battery"
-
-
 @expose("brightness|dim", "change")
 def set_brightness(percent: int):
     """Set supported monitor brightness from 5 to 100 percent."""

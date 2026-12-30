@@ -27,17 +27,22 @@ def install(registry):
                                    (SQLiteWritePolicy() if group == "workflows" and fn.__name__ != "run_routine"
                                     else ExternalAction()) if effect != "read" else None,
                                    domain=group, capability="extension." + effect,
+                                   timeout_seconds=120 if group in ('vision','workflows','development') else 15,
                                    enabled=False, tags=tuple(tags)))
 
 
 def configure(registry, request):
     groups = {g: [t for t in registry.list_tools() if t.domain == g
                   and t.capability.startswith("extension.")] for g in GROUPS}
+    if request["kind"] == "disable_extensions":
+        for tools in groups.values():
+            for tool in tools:
+                tool.enabled = False
     if request["kind"] == "group":
         enabled = request["enabled"]
         if type(enabled) is not bool:
             raise ValueError("Expected a switch")
         for tool in groups[request["group"]]:
             tool.enabled = enabled
-    return [{"name": g, "enabled": any(t.enabled for t in tools), "count": len(tools)}
+    return [{"tools": [t.name for t in tools], "name": g, "enabled": any(t.enabled for t in tools), "count": len(tools)}
             for g, tools in groups.items()]

@@ -34,7 +34,7 @@ class Commands:
     def prompt(self, req, reusable):
         from ToolCalling.approval import describe
         log.info("Prompting for %s", req.name)
-        self.emit(kind="approval", id=req.id, tool=req.name, target=describe(req), reusable=reusable)
+        self.emit(kind="approval", id=req.id, tool=req.name, target=describe(req), reusable=reusable, risk=req.capability)
         try:
             decision = self._wait(req)
             log.info("Approval %s: %s", req.name, decision)
@@ -60,7 +60,7 @@ class Commands:
             if response.get("kind") == "approval":
                 if response.get("id") == req.id:
                     choice = response.get("decision")
-                    return choice if choice in ("once", "session", "always") else "deny"
+                    return choice if choice in ("once", "session", "always", "block_site") else "deny"
             elif len(self.pending) < 64:
                 self.pending.append(line)
             else:
