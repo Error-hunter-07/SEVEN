@@ -9,3 +9,7 @@ Web search and video discovery use DuckDuckGo. Page reads accept public IPv4 HTT
 ## windows
 
 List visible windows before focusing, minimizing, maximizing or closing by unique title. Windows may deny foreground changes. Shutdown with a delay forces applications closed, so save work first. Recycle bin emptying is permanent. Hardware support varies.
+
+## media
+
+Playback uses the current Windows media session. Signed seek values move relative to the current position. Players can reject operations. List outputs before switching by ID. Mixer changes affect every matching executable session. System microphone mute affects all apps.
