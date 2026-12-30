@@ -1,15 +1,28 @@
 """One user-selected document root. Refuse links, alternate streams and overwrites."""
+
 import hashlib
 import os
-from pathlib import Path
 import re
 import shutil
-from zipfile import ZipFile
 from itertools import islice
+from pathlib import Path
+from zipfile import ZipFile
+
 from .extensions import expose
 
-ROOT = Path(os.getenv("SEVEN_DOCUMENT_ROOT", Path.home()/".seven"/"workspace"))
-FORMATS = {".pdf",".docx",".xlsx",".txt",".md",".csv",".zip",".png",".jpg",".jpeg"}
+ROOT = Path(os.getenv("SEVEN_DOCUMENT_ROOT", Path.home() / ".seven" / "workspace"))
+FORMATS = {
+    ".pdf",
+    ".docx",
+    ".xlsx",
+    ".txt",
+    ".md",
+    ".csv",
+    ".zip",
+    ".png",
+    ".jpg",
+    ".jpeg",
+}
 
 
 def _path(name, folder=False):
@@ -18,13 +31,22 @@ def _path(name, folder=False):
         raise ValueError("Local absolute root required")
     p = ROOT
     for part in parts:
-        if (not re.fullmatch(r"[\w][\w .()-]{0,120}", part) or part.endswith((" ", "."))
-                or re.match(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]) *(?:\.|$)",part,re.I)):
+        if (
+            not re.fullmatch(r"[\w][\w .()-]{0,120}", part)
+            or part.endswith((" ", "."))
+            or re.match(
+                r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]) *(?:\.|$)", part, re.IGNORECASE
+            )
+        ):
             raise ValueError("Use plain relative names")
         if p.is_symlink() or p.is_junction():
             raise ValueError("Links unsupported")
         p = p / part
-    if p.is_symlink() or p.is_junction() or not p.resolve().is_relative_to(ROOT.resolve()):
+    if (
+        p.is_symlink()
+        or p.is_junction()
+        or not p.resolve().is_relative_to(ROOT.resolve())
+    ):
         raise ValueError("Outside document root")
     if folder and "." in parts[-1]:
         raise ValueError("Use a plain folder name")
@@ -55,9 +77,12 @@ def search_file_content(query: str):
     """Find text in the first 128 KB of plain text documents."""
     found = []
     for p in _files():
-        if p.suffix.lower() in (".txt",".md",".csv"):
+        if p.suffix.lower() in (".txt", ".md", ".csv"):
             with p.open("rb") as f:
-                if query.casefold() in f.read(131072).decode(errors="replace").casefold():
+                if (
+                    query.casefold()
+                    in f.read(131072).decode(errors="replace").casefold()
+                ):
                     found.append(p.name)
     return found[:40]
 
@@ -66,7 +91,7 @@ def search_file_content(query: str):
 def get_file_metadata(filename: str):
     """Read document size and modification timestamp."""
     s = _path(filename).stat()
-    return dict(bytes=s.st_size, modified_unix=s.st_mtime)
+    return {"bytes": s.st_size, "modified_unix": s.st_mtime}
 
 
 def _check_zip(p):
@@ -79,27 +104,34 @@ def _check_zip(p):
 def read_pdf(filename: str, page: int = 1):
     """Read a PDF page numbered from one."""
     from pypdf import PdfReader
-    return PdfReader(_path(filename)).pages[page-1].extract_text()[:1300]
+
+    return PdfReader(_path(filename)).pages[page - 1].extract_text()[:1300]
 
 
 @expose("word|docx")
 def read_docx(filename: str, offset: int = 0):
     """Read Word paragraphs at a character offset."""
     from docx import Document
+
     p = _path(filename)
     _check_zip(p)
-    return "\n".join(r.text for r in Document(p).paragraphs)[offset:offset+1300]
+    return "\n".join(r.text for r in Document(p).paragraphs)[offset : offset + 1300]
 
 
 @expose("xlsx|excel|spreadsheet")
 def read_excel(filename: str, row: int = 1):
     """Read up to ten rows of cached values from the active worksheet."""
     from openpyxl import load_workbook
+
     p = _path(filename)
     _check_zip(p)
     book = load_workbook(p, read_only=True, data_only=True, keep_links=False)
     try:
-        return list(book.active.iter_rows(min_row=row, max_row=row+9, max_col=10, values_only=True))
+        return list(
+            book.active.iter_rows(
+                min_row=row, max_row=row + 9, max_col=10, values_only=True
+            )
+        )
     finally:
         book.close()
 
@@ -110,19 +142,26 @@ def summarize_document(filename: str):
     p = _path(filename)
     if p.suffix.lower() == ".pdf":
         from pypdf import PdfReader
-        text = " ".join(page.extract_text()[:4000] for page in islice(PdfReader(p).pages, 25))
+
+        text = " ".join(
+            page.extract_text()[:4000] for page in islice(PdfReader(p).pages, 25)
+        )
     elif p.suffix.lower() == ".docx":
         _check_zip(p)
         from docx import Document
+
         text = " ".join(r.text for r in Document(p).paragraphs)
     else:
         text = p.read_text("utf8")
     from collections import Counter
+
     sentences = re.split(r"(?<=[.!?।])\s+|\n+", text[:100000])
     words = Counter(re.findall(r"\w{5,}", text[:100000].lower()))
+
     def score(i):
         tokens = sentences[i].lower().split()
-        return sum(words[t] for t in set(tokens)) / max(1, len(tokens))**0.5
+        return sum(words[t] for t in set(tokens)) / max(1, len(tokens)) ** 0.5
+
     best = sorted(range(len(sentences)), key=score, reverse=True)[:5]
     return " ".join(sentences[i][:250] for i in sorted(best))
 
@@ -154,10 +193,10 @@ def copy_file(source: str, destination: str):
 def move_file(source: str, destination: str):
     """Move document to an unused relative path."""
     a, b = _pair(source, destination)
-    if os.name == 'nt':
+    if os.name == "nt":
         a.rename(b)
     else:
-        os.link(a,b)
+        os.link(a, b)
         a.unlink()
     return "Moved"
 
@@ -172,7 +211,10 @@ def rename_file(source: str, destination: str):
 def compress_files(filenames: str, archive: str):
     """Create ZIP from comma-separated relative filenames."""
     files = [_path(s.strip()) for s in filenames.split(",")]
-    if not archive.lower().endswith(".zip") or sum(p.stat().st_size for p in files) > 15000000:
+    if (
+        not archive.lower().endswith(".zip")
+        or sum(p.stat().st_size for p in files) > 15000000
+    ):
         raise ValueError("Check archive name or size")
     with ZipFile(_path(archive), "x", compression=8) as z:
         for p in files:
@@ -206,4 +248,4 @@ def find_duplicate_files():
         if remaining < 0:
             break
         groups.setdefault(hashlib.sha256(p.read_bytes()).digest(), []).append(p.name)
-    return [names for names in groups.values() if len(names)>1]
+    return [names for names in groups.values() if len(names) > 1]

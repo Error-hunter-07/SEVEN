@@ -1,10 +1,15 @@
 """Use the OS-selected media session without simulating keyboard input."""
+
 import asyncio
+
 from .extensions import expose
 
 
 async def _control(action, seconds=0):
-    from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager
+    from winrt.windows.media.control import (
+        GlobalSystemMediaTransportControlsSessionManager,
+    )
+
     manager = await GlobalSystemMediaTransportControlsSessionManager.request_async()
     session = manager.get_current_session()
     if not session:
@@ -26,6 +31,7 @@ async def _control(action, seconds=0):
 def _run(*args):
     async def timed():
         return await asyncio.wait_for(_control(*args), 6)
+
     return asyncio.run(timed())
 
 
@@ -61,13 +67,14 @@ def media_seek(seconds: int):
 
 def _audio():
     from pycaw.pycaw import AudioUtilities
+
     return AudioUtilities
 
 
 @expose("speakers|headphones|audio|devices")
 def list_audio_devices():
     """List active Windows playback devices by name and ID."""
-    return {d.id:d.FriendlyName for d in _audio().GetAllDevices(0, 1)}
+    return {d.id: d.FriendlyName for d in _audio().GetAllDevices(0, 1)}
 
 
 @expose("speakers|headphones|audio|output", "change")
@@ -76,7 +83,9 @@ def switch_audio_device(device_id: str):
     names = list_audio_devices()
     if device_id not in names:
         raise ValueError("Unknown output")
-    _audio().SetDefaultDevice(device_id)
+    from pycaw.constants import ERole
+
+    _audio().SetDefaultDevice(device_id, [ERole.eConsole, ERole.eMultimedia])
     return names[device_id]
 
 
@@ -94,10 +103,13 @@ def set_app_volume(executable: str, percent: int):
     """Set mixer level for matching executable sessions from 0 to 100."""
     if not 0 <= percent <= 100:
         raise ValueError("Invalid level")
-    matches = [s for s in _audio().GetAllSessions() if s.Process and
-               s.Process.name().casefold() == executable.casefold()]
+    matches = [
+        s
+        for s in _audio().GetAllSessions()
+        if s.Process and s.Process.name().casefold() == executable.casefold()
+    ]
     if not matches:
         raise ValueError("No matching sessions")
     for session in matches:
         session.SimpleAudioVolume.SetMasterVolume(percent / 100, None)
-    return {"changed":len(matches)}
+    return {"changed": len(matches)}

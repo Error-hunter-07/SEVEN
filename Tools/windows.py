@@ -1,18 +1,24 @@
 """Target visible windows by exact unique title. Never force-kill a process."""
+
 import ctypes
 import os
 import subprocess
+
 import psutil
+
 from .extensions import expose
 
 
 def _windows():
     import win32gui as gui
+
     rows = {}
+
     def collect(hwnd, _):
         title = gui.GetWindowText(hwnd)
         if title and gui.IsWindowVisible(hwnd):
             rows[hwnd] = title
+
     gui.EnumWindows(collect, None)
     return rows
 
@@ -27,11 +33,12 @@ def list_running_apps():
 def get_active_window():
     """Read the foreground window title."""
     import win32gui as gui
+
     return gui.GetWindowText(gui.GetForegroundWindow())
 
 
 def _handle(title):
-    hwnd, = [h for h, t in _windows().items() if t == title]
+    (hwnd,) = [h for h, t in _windows().items() if t == title]
     return hwnd
 
 
@@ -39,6 +46,7 @@ def _handle(title):
 def focus_window(title: str):
     """Activate a window by exact title."""
     import win32gui as gui
+
     h = _handle(title)
     if gui.IsIconic(h):
         gui.ShowWindow(h, 9)
@@ -50,6 +58,7 @@ def focus_window(title: str):
 def minimize_window(title: str):
     """Minimize a window by exact title."""
     import win32gui as gui
+
     gui.ShowWindow(_handle(title), 6)
     return "Requested"
 
@@ -58,6 +67,7 @@ def minimize_window(title: str):
 def maximize_window(title: str):
     """Maximize a window by exact title."""
     import win32gui as gui
+
     gui.ShowWindow(_handle(title), 3)
     return "Requested"
 
@@ -66,6 +76,7 @@ def maximize_window(title: str):
 def close_application(title: str):
     """Request normal window close. Unsaved work may be lost."""
     import win32gui as gui
+
     gui.PostMessage(_handle(title), 16, 0, 0)
     return "Close requested"
 
@@ -74,6 +85,7 @@ def close_application(title: str):
 def set_brightness(percent: int):
     """Set supported monitor brightness from 5 to 100 percent."""
     import screen_brightness_control as sbc
+
     if not 5 <= percent <= 100:
         raise ValueError("Use 5–100")
     sbc.set_brightness(percent)
@@ -90,7 +102,7 @@ def get_network_status():
 def get_display_info():
     """Read primary display dimensions and monitor count."""
     metric = ctypes.windll.user32.GetSystemMetrics
-    return dict(width=metric(0), height=metric(1), monitors=metric(80))
+    return {"width": metric(0), "height": metric(1), "monitors": metric(80)}
 
 
 @expose("lock", "change")
@@ -110,8 +122,12 @@ def empty_recycle_bin():
 
 
 def _shutdown(*args):
-    subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "shutdown.exe"), *args],
-                   check=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
+    subprocess.run(
+        [os.path.join(os.environ["SystemRoot"], "System32", "shutdown.exe"), *args],
+        check=True,
+        timeout=5,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
     return "Request accepted"
 
 

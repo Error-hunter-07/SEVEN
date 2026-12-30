@@ -1,15 +1,17 @@
 """HTTPS only. Resolve once and pin the connection to a public IP."""
-from contextvars import ContextVar
+
+import ipaddress
 import json
 import re
 import socket
-import ipaddress
-from urllib.parse import urlencode, urlsplit, quote
-from functools import lru_cache
 import time
-import urllib3
-from .extensions import expose
+from contextvars import ContextVar
+from functools import lru_cache
+from urllib.parse import quote, urlencode, urlsplit
 
+import urllib3
+
+from .extensions import expose
 
 sources = ContextVar("source_cards", default=None)
 
@@ -17,6 +19,8 @@ sources = ContextVar("source_cards", default=None)
 @lru_cache(maxsize=12)
 def _fetch(url, bucket):
     u = urlsplit(url)
+    if not u.hostname or not url.startswith("https://") or not url.isprintable():
+        raise ValueError("Invalid HTTPS URL")
     if u.scheme != "https" or u.port not in (443, None) or u.username is not None:
         raise ValueError("Public HTTPS required")
     host = u.hostname.encode("idna").decode()
@@ -25,14 +29,31 @@ def _fetch(url, bucket):
     ip = ipaddress.ip_address(socket.getaddrinfo(host, 443, socket.AF_INET)[0][4][0])
     if not ip.is_global or ip.is_multicast:
         raise ValueError("Public hosts only")
-    with urllib3.HTTPSConnectionPool(str(ip), server_hostname=host, assert_hostname=host,
-                                     cert_reqs="CERT_REQUIRED") as pool:
-        r = pool.urlopen("GET", (u.path or "/") + ("?" + u.query if u.query else ""),
-                         headers={"Host": host, "User-Agent": "SEVEN/1.0", "Accept-Encoding":"identity"},
-                         redirect=False, retries=False, timeout=6, preload_content=False)
-        if r.status != 200 or r.headers.get("Content-Encoding", "identity") != "identity":
+    with urllib3.HTTPSConnectionPool(
+        str(ip), server_hostname=host, assert_hostname=host, cert_reqs="CERT_REQUIRED"
+    ) as pool:
+        r = pool.urlopen(
+            "GET",
+            (u.path or "/") + ("?" + u.query if u.query else ""),
+            headers={
+                "Host": host,
+                "User-Agent": "SEVEN/1.0",
+                "Accept-Encoding": "identity",
+            },
+            redirect=False,
+            retries=False,
+            timeout=6,
+            preload_content=False,
+        )
+        if (
+            r.status != 200
+            or r.headers.get("Content-Encoding", "identity") != "identity"
+        ):
             raise ValueError("Source unavailable or redirected")
-        return r.read(1000000, decode_content=False)
+        try:
+            return r.read(1000000, decode_content=False)
+        finally:
+            r.close()
 
 
 def _get(url, **params):
@@ -51,11 +72,18 @@ def _result(url, data):
 def web_search(query: str):
     """Send query to DuckDuckGo for public web results."""
     from bs4 import BeautifulSoup
+
     url = "https://html.duckduckgo.com/html/"
     soup = BeautifulSoup(_get(url, q=query), "html.parser")
     from urllib.parse import parse_qs
-    links = [(a.get_text(strip=True), parse_qs(urlsplit(a["href"]).query).get("uddg", [a["href"]])[0])
-             for a in soup.select("a.result__a[href]")[:5]]
+
+    links = [
+        (
+            a.get_text(strip=True),
+            parse_qs(urlsplit(a["href"]).query).get("uddg", [a["href"]])[0],
+        )
+        for a in soup.select("a.result__a[href]")[:5]
+    ]
     if not links:
         raise ValueError("No accessible results")
     return _result(url, links)
@@ -65,29 +93,51 @@ def web_search(query: str):
 def read_webpage(url: str):
     """Fetch public HTTPS page text for local summarization. No redirects."""
     from bs4 import BeautifulSoup
+
     soup = BeautifulSoup(_get(url), "html.parser")
     for node in soup.select("script,style,nav,footer"):
         node.decompose()
-    return _result(url, (soup.article or soup.body or soup).get_text(" ", strip=True)[:1200])
+    return _result(
+        url, (soup.article or soup.body or soup).get_text(" ", strip=True)[:1200]
+    )
 
 
 @expose("weather|forecast|temperature|मौसम")
 def get_weather(city: str):
     """Send city to Open-Meteo for current and daily weather."""
-    place = json.loads(_get("https://geocoding-api.open-meteo.com/v1/search", name=city, count=1))["results"][0]
+    place = json.loads(
+        _get("https://geocoding-api.open-meteo.com/v1/search", name=city, count=1)
+    )["results"][0]
     url = "https://api.open-meteo.com/v1/forecast"
-    return _result(url, json.loads(_get(url, latitude=place["latitude"], longitude=place["longitude"],
-        current="temperature_2m,wind_speed_10m", daily="temperature_2m_max,precipitation_probability_max",
-        timezone="auto", forecast_days=3)))
+    return _result(
+        url,
+        json.loads(
+            _get(
+                url,
+                latitude=place["latitude"],
+                longitude=place["longitude"],
+                current="temperature_2m,wind_speed_10m",
+                daily="temperature_2m_max,precipitation_probability_max",
+                timezone="auto",
+                forecast_days=3,
+            )
+        ),
+    )
 
 
 @expose("news|headlines|समाचार")
 def get_news(query: str = "world"):
     """Send topic to Google News for recent headlines."""
     from defusedxml.ElementTree import fromstring
+
     url = "https://news.google.com/rss/search"
-    return _result(url, [(i.findtext("title"), i.findtext("pubDate"), i.findtext("link"))
-                         for i in fromstring(_get(url, q=query)).findall(".//item")[:3]])
+    return _result(
+        url,
+        [
+            (i.findtext("title"), i.findtext("pubDate"), i.findtext("link"))
+            for i in fromstring(_get(url, q=query)).findall(".//item")[:3]
+        ],
+    )
 
 
 @expose("youtube|videos|video")
@@ -100,11 +150,14 @@ def search_youtube(query: str):
 def get_youtube_transcript(video_id: str, offset: int = 0):
     """Request English or Hindi captions from YouTube by 11-character video ID."""
     from youtube_transcript_api import YouTubeTranscriptApi
+
     if not re.fullmatch("[A-Za-z0-9_-]{11}", video_id):
         raise ValueError("Invalid ID")
     rows = YouTubeTranscriptApi().fetch(video_id, languages=["en", "hi"])
-    return _result("https://www.youtube.com/watch?v=" + video_id,
-                   " ".join(r.text for r in rows)[offset:offset+1200])
+    return _result(
+        "https://www.youtube.com/watch?v=" + video_id,
+        " ".join(r.text for r in rows)[offset : offset + 1200],
+    )
 
 
 @expose("crypto|bitcoin|ethereum")
@@ -119,7 +172,13 @@ def get_stock_price(symbol: str):
     """Request latest available quote from Yahoo Finance, possibly delayed."""
     url = "https://query1.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe="")
     m = json.loads(_get(url))["chart"]["result"][0]["meta"]
-    return _result(url, {k:m[k] for k in ("symbol","currency","regularMarketPrice","regularMarketTime")})
+    return _result(
+        url,
+        {
+            k: m[k]
+            for k in ("symbol", "currency", "regularMarketPrice", "regularMarketTime")
+        },
+    )
 
 
 @expose("currency|exchange|usd|inr|rupees|dollars")
