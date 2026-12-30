@@ -25,3 +25,7 @@ Daily and weekly reminders repeat at fixed elapsed intervals. Missed periods coa
 ## vision
 
 One approval covers one capture. Only explicit screenshot tools save PNG files. Screen descriptions and error explanations require a multimodal model on local port 8081. OCR uses RapidOCR. Selection reads require Windows UI Automation support. Bring sensitive windows out of view before approving.
+
+## development
+
+Development operations target the SEVEN checkout. Only approve test execution when you trust the checkout and its environment. Docker uses the local Windows engine pipe. Logs, diffs and source can contain sensitive material. Port lookup uses the local TCP table.
