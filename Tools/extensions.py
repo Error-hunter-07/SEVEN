@@ -2,9 +2,10 @@
 import inspect
 from importlib import import_module
 from ToolCalling.tool_definition import Tool
+from ToolCalling.execution_policies.sqlite_write_policy import SQLiteWritePolicy
 from ToolCalling.execution_policies.external import ExternalAction
 
-GROUPS = ["documents", "media", "windows", "internet"]
+GROUPS = ["workflows", "documents", "media", "windows", "internet"]
 
 
 def expose(tags, effect="read"):
@@ -23,7 +24,8 @@ def install(registry):
             tags, effect = fn.spec
             params = {k: k.replace("_", " ") for k in inspect.signature(fn).parameters}
             registry.register(Tool(fn.__name__, fn.__doc__, params, fn,
-                                   ExternalAction() if effect != "read" else None,
+                                   (SQLiteWritePolicy() if group == "workflows" and fn.__name__ != "run_routine"
+                                    else ExternalAction()) if effect != "read" else None,
                                    domain=group, capability="extension." + effect,
                                    enabled=False, tags=tuple(tags)))
 

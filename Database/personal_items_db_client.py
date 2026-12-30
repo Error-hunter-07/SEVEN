@@ -17,7 +17,7 @@ def search(query):
 def finish(item_id, kind, state):
     db = local_db.get_connection()
     updated = db.execute("""UPDATE personal_items SET state=? WHERE id=? AND state='active'
-        AND (kind=? OR (?='reminder' AND kind='timer'))""", (state,item_id,kind,kind))
+        AND (kind=? OR (?='reminder' AND kind IN ('timer','repeat1','repeat7')))""", (state,item_id,kind,kind))
     db.commit()
     return updated.rowcount
 
@@ -29,6 +29,16 @@ def due(now):
 
 def transition(item_id, before, after):
     db = local_db.get_connection()
+    if after == "submitted":
+        row = db.execute("SELECT kind,due FROM personal_items WHERE id=?", (item_id,)).fetchone()
+        if row and row[0] in ("repeat1", "repeat7"):
+            import time
+            period = int(row[0][-1]) * 86400
+            due = row[1] + max(1, (time.time()-row[1])//period + 1)*period
+            count = db.execute("UPDATE personal_items SET due=?, state='active' WHERE id=? AND state=?",
+                               (due,item_id,before)).rowcount
+            db.commit()
+            return count
     updated = db.execute("UPDATE personal_items SET state=? WHERE id=? AND state=?",
                          (after,item_id,before))
     db.commit()
