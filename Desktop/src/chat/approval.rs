@@ -7,8 +7,22 @@ impl Chat {
         let destructive = risk == "extension.destructive";
         let mut choices = div().flex().flex_wrap().gap_1();
         for (action, label) in [
-            ("deny", "Deny"),
-            ("once", "Allow once"),
+            (
+                "deny",
+                if risk == "turn.extend" {
+                    "Stop here"
+                } else {
+                    "Deny"
+                },
+            ),
+            (
+                "once",
+                if risk == "turn.extend" {
+                    "Continue · +20"
+                } else {
+                    "Allow once"
+                },
+            ),
             ("block_site", "Block site"),
             ("session", "This session"),
             ("always", "Always"),
@@ -48,6 +62,7 @@ impl Chat {
                 div()
                     .text_color(rgb(if destructive { 0xff9188 } else { ACCENT }))
                     .child(match risk {
+                        "turn.extend" => "Tool limit reached · 60 seconds",
                         "extension.destructive" => "Potential data loss · 60 seconds",
                         "extension.change" => "Approve change · 60 seconds",
                         "extension.read" => "One-time access · 60 seconds",

@@ -8,7 +8,7 @@ Deadlines are cooperative. A handler can check the current context between opera
 
 ## Turn limits and recovery
 
-A turn has twelve calls shared across model dispatch, routines and briefing lookups. A repeated refusal for the same normalized operation and target returns immediately. Nested requests inherit cancellation and cannot extend their parent deadline. Waiting for nested approval consumes the remaining parent time.
+A turn starts with 20 calls shared across model dispatch, routines and briefing lookups, and up to 20 model rounds. When either limit is reached, Continue adds 20 calls and rounds for this turn only. Stop, expiry or disconnection ends tool execution. A final text-only answer can summarize completed work. Duplicate-loop protection and per-tool consent remain independent. A repeated refusal for the same normalized operation and target returns immediately. Nested requests inherit cancellation and cannot extend their parent deadline. Waiting for nested approval consumes the remaining parent time.
 
 A routine step is identified by the turn, routine ID, step index and normalized action. Two identical intentional steps execute independently. A replay reuses the existing receipt. Routine read data and pytest output are returned transiently and omitted from durable execution results. Chat history has its own retention policy.
 

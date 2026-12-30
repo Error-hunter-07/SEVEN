@@ -23,13 +23,50 @@ class Context:
             raise TimeoutError
 
 
+TURN_LIMIT = 20
+
+
 @dataclass
 class Turn:
-    remaining: int = 12
+    remaining: int = TURN_LIMIT
+    extensions: int = 0
+    stopped: bool = False
+    turn_id: str = ""
     refused: set = field(default_factory=set)
     cancelled: Event = field(default_factory=Event)
     receipt: object = None
     approved_targets: dict = field(default_factory=dict)
+
+    def extend(self, reason):
+        """Only the trusted approval channel can authorize another block."""
+        from .permissions import Approval, approver
+
+        callback = approver.get()
+        self.stopped = True
+        if not callback or not self.turn_id or self.cancelled.is_set():
+            return False
+        parent = current.get()
+        expires = monotonic() + 60
+        if parent:
+            expires = min(expires, parent.deadline)
+        request = Approval(
+            uuid4().hex,
+            self.turn_id,
+            "extend_tool_budget",
+            "turn.extend",
+            f"{reason} reached. Continue this turn with up to {TURN_LIMIT} more calls and rounds? Individual permissions still apply.",
+            expires,
+        )
+        try:
+            accepted = callback(request)
+        except Exception:  # noqa: BLE001 - a broken consent channel must stop the turn
+            return False
+        if accepted is not True or monotonic() >= expires or self.cancelled.is_set():
+            return False
+        self.stopped = False
+        self.extensions += 1
+        self.remaining += TURN_LIMIT
+        return True
 
 
 budget = ContextVar("turn_budget", default=None)
@@ -37,8 +74,8 @@ step_id = ContextVar("routine_step", default=None)
 
 
 @contextmanager
-def turn_scope(receipt=None):
-    token = budget.set(Turn(receipt=receipt))
+def turn_scope(receipt=None, *, turn_id=None):
+    token = budget.set(Turn(receipt=receipt, turn_id=turn_id))
     try:
         yield
     finally:

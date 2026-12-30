@@ -38,7 +38,7 @@ def execute_tool_calls(
     """Returns {tool_call_id: result_string} for native calls, so callers
     can feed real tool output back to the model instead of a placeholder."""
     if execution.budget.get() is None:
-        with execution.turn_scope():
+        with execution.turn_scope(turn_id=turn_id):
             return execute_tool_calls(text, native_tool_calls, allowed_tool_names, turn_id)
     results = {}
     tag_calls = parse_tool_calls(text) if text else []
@@ -72,7 +72,7 @@ def execute_tool_calls(
                 parent.check()
             if key in state.refused:
                 return failure("DENIED", "Already declined this turn.").encode()
-            if state.remaining <= 0:
+            if state.stopped or (state.remaining <= 0 and not state.extend("Tool call limit")):
                 return failure("LIMIT", "Turn call limit reached.").encode()
             state.remaining -= 1
             refusal = check_permission(tool, args, turn_id) if tool else None

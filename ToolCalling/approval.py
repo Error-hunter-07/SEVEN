@@ -7,6 +7,8 @@ from .permissions import approver
 
 
 def describe(req):
+    if req.capability == "turn.extend":
+        return req.target
     if req.capability.startswith("extension."):
         from .tool_catalog import registry
         tool = registry.get_tool(req.name)
