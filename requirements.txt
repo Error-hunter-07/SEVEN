@@ -46,3 +46,6 @@ beautifulsoup4>=4.12
 defusedxml>=0.7
 youtube-transcript-api>=1.2,<2
 urllib3>=2
+
+pywin32>=306 ; sys_platform == 'win32'
+screen-brightness-control>=0.24 ; sys_platform == 'win32'
