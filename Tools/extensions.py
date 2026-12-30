@@ -5,7 +5,7 @@ from ToolCalling.tool_definition import Tool
 from ToolCalling.execution_policies.sqlite_write_policy import SQLiteWritePolicy
 from ToolCalling.execution_policies.external import ExternalAction
 
-GROUPS = ["vision", "workflows", "documents", "media", "windows", "internet"]
+GROUPS = ["development", "vision", "workflows", "documents", "media", "windows", "internet"]
 
 
 def expose(tags, effect="read"):
