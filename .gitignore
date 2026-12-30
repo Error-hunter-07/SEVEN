@@ -23,5 +23,8 @@ llama_server_main.log*
 # Local Codex project records
 .codex/
 
-# Track the sanitized setup template.
+# Keep all logo drafts and the selected Return artwork local.
+/Docs/LogoConcepts/
+
+# Ship the sanitized setup template.
 !.env.example

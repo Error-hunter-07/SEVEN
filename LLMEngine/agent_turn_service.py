@@ -1,11 +1,12 @@
 """Coordinate a single interactive session and its durable turn records."""
 import json
+import re
 
 from Database.agent import agent_turns_db_client as turns, tool_executions_db_client as executions
 from Database.sessions import active_sessions_db_client
 from GlobalHelpers.logger import get_logger
 from LLMEngine import agent_turn_recovery, history_manager
-from LLMEngine.agent_loop import MAX_TOOL_ITERATIONS_PER_TASK, run_agent_loop
+from LLMEngine.agent_loop import AgentLoopResult, MAX_TOOL_ITERATIONS_PER_TASK, run_agent_loop
 from LLMEngine.llm_client import request_completion
 from LLMEngine.workers import extraction_worker, chunk_summary_worker
 from dataclasses import dataclass
@@ -86,6 +87,8 @@ class AgentTurnService:
                         denied.pop(identity, None)
                     elif outcome.get("error_code") == "DENIED":
                         denied[identity] = call.get("tool") or call["function"]["name"]
+                    elif outcome.get("error_code") in {"APPROVAL_TIMEOUT", "APPROVAL_UNAVAILABLE"}:
+                        issues.append(outcome["message"])
                     else:
                         issues.append(outcome.get("error_code") or outcome["status"])
                 return results
@@ -101,7 +104,7 @@ class AgentTurnService:
             if issues and not failures:
                 failures = list(dict.fromkeys(issues))
             status = "partial" if failures else loop.status
-            if failures:
+            if failures and answer not in failures:
                 answer = "Unconfirmed actions: " + ", ".join(failures) + "\n" + answer
             if loop.status == "failed":
                 turns.update_turn_status(tid, "partial" if actions else "failed")
@@ -169,6 +172,67 @@ class AgentTurnService:
                 except Exception:
                     log.exception("Progress callback failed")
 
+        # Explicit Wikipedia searches have an unambiguous tool. Never let a
+        # guessed alias bypass the network switch or one-time authorization.
+        wiki = re.fullmatch(r"(?:please )?(?:search|check|look up)(?: on)? wikipedia (?:about |for )?(.+)",
+                            query.strip(), re.I)
+        if wiki:
+            from ToolCalling.tool_catalog import registry
+            from ToolCalling.selector import select
+            if not registry.get_tool("search_wikipedia").enabled:
+                answer = "Wikipedia is off. Open Permissions, enable Wikipedia for this session, then ask again."
+                return AgentLoopResult(answer, [{"role":"assistant", "content":answer}], 0)
+            topic = wiki[1].strip()
+            args = {"query":topic, "language":"hi" if re.search(r"[\u0900-\u097f]", topic) else "en"}
+            stage("executing")
+            result = json.loads(execute_tools(text="", allowed_tool_names=select(query, registry.list_tools()),
+                native_tool_calls=[{"id":"wiki", "type":"function", "function":{
+                    "name":"search_wikipedia", "arguments":json.dumps(args)}}])["wiki"])
+            ok = result["status"] == "succeeded"
+            answer = result["message"]
+            if ok:
+                pages = result.get("data")
+                if isinstance(pages, list):
+                    answer = "\n\n".join(f"{p['title']}\n{p['extract']}\n{p['fullurl']}" for p in pages)
+                else:
+                    answer = str(pages or "")
+                answer = answer or "No matching Wikipedia pages found."
+            return AgentLoopResult(answer, [{"role":"assistant","content":answer}], 1,
+                                   tool_names=["search_wikipedia"], status="completed" if ok else "partial")
+
+        # The catalog currently has no live news source. Don't spend the
+        # scratchpad budget pretending Wikipedia can supply current headlines.
+        if re.fullmatch(
+            r"(?:(?:okay|please|seven)[, ]+)*(?:(?:tell me|show me|get|fetch|read|give me) )?"
+            r"(?:some |the )?(?:latest|breaking|current|today['’]s) (?:news|headlines)"
+            r"(?: (?:on|from) (?:the )?internet)?[.?!]?", query.strip(), re.I
+        ):
+            answer = "I don't have a live news source. Send an article or paste its text and I can summarize it."
+            return AgentLoopResult(answer, [{"role": "assistant", "content": answer}], 0)
+
+        # Explicit absolute volume commands already identify the action and
+        # target. Prompt immediately instead of waiting for multiple model
+        # iterations. Keep the normal selector, policy and receipt path.
+        volume = re.fullmatch(
+            r"(?:please\s+)?set\s+(?:the\s+)?(?:system\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:%|percent)?[.!]?",
+            query.strip(), re.I,
+        )
+        if volume:
+            from ToolCalling.selector import select
+            from ToolCalling.tool_catalog import registry
+            stage("executing")
+            call = {"id": "volume", "type": "function", "function": {
+                "name": "set_volume", "arguments": json.dumps({"percent": int(volume[1])})}}
+            results = execute_tools(text="", native_tool_calls=[call],
+                                    allowed_tool_names=select(query, registry.list_tools()))
+            result = json.loads(results["volume"])
+            ok = result["status"] == "succeeded"
+            answer = f"Volume set to {result['data']['percent']}%." if ok else result["message"]
+            if result.get("error_code") == "INVALID_ARGUMENTS":
+                answer = "Choose a volume from 0 to 100 percent."
+            return AgentLoopResult(answer, [{"role": "assistant", "content": answer}],
+                                   1, tool_names=["set_volume"], status="completed" if ok else "partial")
+
         stage("retrieving")
         dynamic_context = prompt_builder.build_dynamic_context(query)
         user_message = {"role": "user", "content": query}
@@ -202,12 +266,36 @@ class AgentTurnService:
             if not planning:
                 stage("generating")
             planning = False
-            return self.complete(messages, memory_context=dynamic_context,
-                                 current_index=len(request_messages) - 1, **kwargs)
+            # A routed planner response is provisional and may be discarded.
+            from LLMEngine.chat_stream import preview
+            hidden = kwargs.get("allowed_tool_names") == frozenset({"update_scratchpad_state"}) and routed
+            token = preview.set(None) if hidden else None
+            try:
+                return self.complete(messages, memory_context=dynamic_context,
+                                     current_index=len(request_messages) - 1, **kwargs)
+            finally:
+                if token is not None:
+                    preview.reset(token)
 
+        # Use user context only. Tool output cannot expand the exposed set.
+        from ToolCalling.selector import select
+        from ToolCalling.tool_catalog import registry
+        previous = next((m.get("content", "") for m in reversed(request_messages[:-1])
+                         if m.get("role") == "user" and m.get("_kind") != "tool_result"), "")
+        explicit = is_explicit_request(query)
+        completed = set()
+        def route(names):
+            completed.update(names)
+            return select(query, registry.list_tools(), explicit=explicit,
+                          previous=previous, completed=completed)
+
+        selected = route(())
+        routed = selected - {"get_scratchpad_state", "update_scratchpad_state"}
         loop_result = run_agent_loop(
             initial_messages=request_messages, complete=complete,
-            explicit_memory=is_explicit_request(query),
+            explicit_memory=explicit,
+            task_tools=selected,
+            reselect=route,
             execute_tools=execute_tools,
             on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
         )

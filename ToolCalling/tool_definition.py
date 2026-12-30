@@ -22,3 +22,10 @@ class Tool:
     parameters: dict
     func: Callable
     execution_policy: ExecutionPolicy | None = None
+    # Registration requires explicit policy metadata even for built-ins.
+    domain: str = ""
+    capability: str = ""
+    tags: tuple[str, ...] = ()
+    enabled: bool = True
+    timeout_seconds: float = 10.0
+    validate: Callable | None = None

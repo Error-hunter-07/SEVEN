@@ -184,6 +184,7 @@ impl Chat {
             }
             root = root
                 .child(tools)
+                .child(self.settings_buttons(cx))
                 .child(result)
                 .child(self.voice_controls(cx));
         }

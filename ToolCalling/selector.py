@@ -1,2 +1,51 @@
-# Not needed right now, but will be used to select tools based on LLM response in the future
-# if the size of the tool calls grow siginificantly large then we can implement a more complex selector that uses the LLM to select which tools to call instead of calling all tools and relying on the tool functions to ignore irrelevant calls
+"""Bounded deterministic routing. Relevance never grants permission."""
+import json
+import re
+from .permissions import evaluate
+from .tool_schema import build_tool_schema
+
+
+def matches(query, tag):
+    # Keep punctuation for arithmetic and Hindi vowel marks for whole phrases.
+    return re.search(r"(?<!\w)" + re.escape(tag) + r"(?!\w)", query) is not None
+
+
+def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10, completed=()):
+    # Only read dependencies may be added after successful operations.
+    follow = {"list_directory":"read_file", "create_file":"read_file",
+              "set_volume":"get_volume", "create_task":"list_items",
+              "create_reminder":"list_items", "start_timer":"list_items"}
+    related = {follow[name] for name in completed if name in follow}
+    query = " ".join(query.casefold().split())
+    if len(query.split()) <= 6 and any(matches(query, w) for w in
+            ("it", "again", "instead", "that", "also", "और", "फिर")):
+        query += " " + previous.casefold()[:500]
+    ranked = []
+    for tool in tools:
+        if evaluate(tool) == "deny":
+            continue
+        if tool.capability == "memory.explicit" and not explicit:
+            continue
+        score = sum(1 for tag in tool.tags if matches(query, tag))
+        if tool.name in related:
+            score += 3
+        if tool.name == "calculate" and re.search(r"\d\s*[-+*/%]\s*\d", query):
+            score += 2
+        if tool.name in {"update_scratchpad_state", "get_scratchpad_state"}:
+            score += 50
+        if tool.name == "store_semantic_memory" and explicit:
+            score += 100
+        if matches(query, tool.name):
+            score += 20
+        if score:
+            ranked.append((-score, tool.name, tool))
+    selected = set()
+    for _, name, tool in sorted(ranked)[:20]:
+        # Byte limit is deterministic across local tokenizers. Full payload
+        # validation still runs against the configured context window.
+        size = len(json.dumps([name, tool.description,
+                               build_tool_schema(tool.parameters, tool.func)]).encode()) + 100
+        if len(selected) < limit and size <= budget:
+            selected.add(name)
+            budget -= size
+    return frozenset(selected)

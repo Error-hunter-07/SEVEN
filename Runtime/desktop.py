@@ -32,6 +32,7 @@ def memory_receipts(turn_id):
 
 
 def activity(command):
+    from ToolCalling.execution import recent
     from Database.jobs import durable_jobs_db_client as jobs
     from KnowledgeGraph.memory_selector import get_queue_status
 
@@ -45,7 +46,7 @@ def activity(command):
         note = f"{report.sessions_processed} processed · {report.batches_skipped} skipped"
     running = jobs.running_count()
     return dict(kind="activity", jobs=jobs.dead_jobs(), pending=get_queue_status()[1],
-                running=running, note=note)
+                running=running, note=note, recent=recent())
 
 
 def turn(service, text, emit):
@@ -92,20 +93,47 @@ def serve(application, commands, events):
 
     with application(require_chroma=True, on_stage=lambda label: emit(kind="startup", label=label)) as service:
         print("SEVEN_READY", file=events, flush=True)
-        for line in commands:
+        # A separate reader lets an active turn await an approval.
+        from Runtime.approval_channel import Commands
+        from ToolCalling.approval import Grants
+        grants = Grants()
+        channel = Commands(commands, emit)
+        for line in channel:
             kind = "chat"
             try:
                 request = json.loads(line)
                 kind = request["kind"]
                 if kind == "chat":
-                    turn(service, request["text"], emit)
+                    if request["text"].strip() == "/permissions":
+                        emit(kind="reply", status="completed", text="Open Permissions to manage remembered grants.")
+                    elif request["text"].strip() == "/permissions reset":
+                        grants.reset()
+                        emit(kind="reply", text="Cleared all tool grants.", status="completed")
+                    else:
+                        with grants.bind(channel.prompt):
+                            turn(service, request["text"], emit)
+                elif kind == "approval":
+                    continue  # Late or replayed response.
+                elif kind in {"permissions", "reset_permissions", "revoke", "wikipedia"}:
+                    # Trusted app controls only. The model has no grant editor.
+                    from ToolCalling.tool_catalog import registry
+                    from Tools import integrations
+                    wiki = registry.get_tool("search_wikipedia")
+                    if kind == "reset_permissions":
+                        grants.reset()
+                    elif kind == "revoke":
+                        grants.revoke(request["id"])
+                    elif kind == "wikipedia":
+                        wiki.enabled = integrations.set_online(request["enabled"])
+                    emit(kind="permissions", entries=grants.entries(), online=wiki.enabled,
+                         tools=[tool.name for tool in registry.list_tools() if tool.enabled])
                 elif kind == "hello":
                     from ToolCalling.tool_catalog import registry
                     hour = datetime.now().hour
                     period = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
                     name = os.getenv("SEVEN_DISPLAY_NAME") or Path.home().name.title()
                     emit(kind="hello", greeting=f"Good {period}" + (f", {name}" if name else "") + ".",
-                         tools=[tool.name for tool in registry.list_tools()])
+                         tools=[tool.name for tool in registry.list_tools() if tool.enabled])
                 elif kind in {"activity", "retry", "sleep"}:
                     emit(**activity(request))
                 elif kind == "resume":

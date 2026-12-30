@@ -15,10 +15,22 @@ Complete the [desktop prerequisites](DesktopArchitecture.md#launch-on-windows). 
 
 [Setup](../Voice/setup.ps1) installs the [optional dependencies](../Voice/requirements.txt) in the existing virtual environment, downloads the model assets and verifies their SHA-256 hashes. It extracts the archives under `.cache/voice`. Keep that directory local. Voice inference runs offline after setup. Text chat can run without these assets.
 
+In the default **Conversation** mode, follow these steps.
+
 1. Select the microphone. The compact bar expands. Wait for **Listening** and check that the meter moves as you speak.
 2. Pause between phrases. Watch for **Speech detected** and **Transcribing**. Each completed phrase appears in the current draft.
 3. Select the stop square, wait for the last phrase, edit the text and press Enter. Dictation alone never sends a message or invokes a tool.
 4. Use **Read aloud** for the latest answer or enable **Audio on** for future answers in this session. Automatic playback starts disabled. Stop playback with the square or submit another message.
+
+## Interaction modes
+
+The current mode button opens a selector in full chat and the expanded companion. The microphone remains available on the compact bar.
+
+- **Conversation** supports manual dictation and optional spoken replies.
+- **Talking** starts listening when the composer is empty. It submits recognized speech after a pause, reads the completed reply, then listens again. A pre-existing or edited draft needs manual submission. Slash commands also require manual submission. Stop or opening Permissions exits Talking. Tool approval remains a separate click.
+- **Sleep** stops voice capture and playback. Mic, Wake or sending a message returns to Conversation. This is voice standby. It does not run memory consolidation, unload models or cancel work already submitted.
+
+Silero marks the end of a segment after about 480 ms of silence. Hands-free capture waits for another 20 quiet frames (640 ms) and drains queued input before closing. Decoder latency can extend that interval. To recover soft opening words, a bounded in-memory frame history supplies up to 750 ms before each detected segment, excluding samples already transcribed.
 
 ## Process and data flow
 
@@ -54,7 +66,7 @@ Silero uses a 480 ms silence threshold and a seven-second speech limit. Stop dra
 
 The agent supplies a complete answer. [Speech preparation](../Voice/text.py) skips fenced code and URLs, preserves Markdown link labels and applies spoken aliases such as “cache” to “cash”. It splits prose into chunks of up to 150 characters and routes Devanagari to Hindi and Latin text to English. Romanized Hindi can sound English. The visible answer stays unchanged.
 
-Supertonic produces mono 44.1 kHz audio. A producer can queue two chunks ahead of playback. The consumer writes blocks of up to 1,024 samples and checks for cancellation between writes. Stop discards pending playback, though an active model call can delay the next job. Listening and speaking are mutually exclusive. There is no wake word, automatic submission or agent token streaming.
+Supertonic produces mono 44.1 kHz audio. A producer can queue two chunks ahead of playback. The consumer writes blocks of up to 1,024 samples and checks for cancellation between writes. Stop discards pending playback, though an active model call can delay the next job. Listening and speaking are mutually exclusive. There is no wake word. Audio playback starts after the final chat reply.
 
 ### Worker protocol
 

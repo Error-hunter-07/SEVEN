@@ -18,6 +18,10 @@ Look for “New Delhi” and “मौसम” in the output. The app can run o
 
 ## Using voice
 
+Choose **Talking** for automatic submission after pauses and spoken replies. Stop returns to **Conversation**. Choose **Sleep** to pause voice until you select Mic, Wake or send a message. See [interaction modes](../Docs/VoiceArchitecture.md#interaction-modes) for draft handling.
+
+For manual input in **Conversation**
+
 - Select the **microphone icon** in either window. Wait for **Listening** before speaking.
   The meter shows incoming sound. If it stays flat, check the Windows default input and mute setting.
   The compact bar expands automatically. Pause between phrases to see text appear.

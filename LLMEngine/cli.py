@@ -86,6 +86,9 @@ def _handle_sleep(arg: str) -> None:
 # ---------------------------------------------------------------------------
 
 def run() -> None:
+    # Only terminal input can grant authority in this session.
+    from ToolCalling.approval import Grants, cli_prompt
+    grants = Grants()
     with application() as service:
         try:
             while True:
@@ -106,7 +109,18 @@ def run() -> None:
                 if command.split(maxsplit=1)[:1] == ["/resume"]:
                     answer = service.resume(command[7:].strip() or None, previous_session=True)
                 else:
-                    answer = service.ask(query, progress_callback=_show_agent_progress)
+                    if command == "/permissions":
+                        entries = grants.entries()
+                        for row in entries:
+                            print(row["tool"], row["target"], row["scope"])
+                        print(f"{len(entries)} grants. Use /permissions reset to clear.")
+                        continue
+                    if command == "/permissions reset":
+                        grants.reset()
+                        print("Cleared all tool grants.")
+                        continue
+                    with grants.bind(cli_prompt):
+                        answer = service.ask(query, progress_callback=_show_agent_progress)
                 print("\nAssistant:")
                 print(format_for_display(answer))
         except (EOFError, KeyboardInterrupt):
