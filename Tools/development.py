@@ -11,22 +11,50 @@ from .extensions import expose
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _run(args, timeout=8):
-    result = subprocess.run(
-        args,
-        check=False,
-        cwd=ROOT,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=timeout,
-        encoding="utf8",
-        errors="replace",
+def _collect(args, timeout):
+    """Drain child output as it arrives. Keep at most the first and last 4 KiB."""
+    import os
+    from threading import Thread
+
+    first, tail = bytearray(), bytearray()
+    read, write = os.pipe()
+
+    def drain():
+        with os.fdopen(read, "rb", buffering=0) as stream:
+            while block := stream.read(8192):
+                first.extend(block[: 4096 - len(first)])
+                tail.extend(block)
+                del tail[:-4096]
+
+    reader = Thread(target=drain, daemon=True)
+    reader.start()
+    try:
+        result = subprocess.run(
+            args,
+            check=False,
+            cwd=ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=write,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+        )
+    finally:
+        os.close(write)
+        reader.join(timeout=1)
+    return (
+        result.returncode,
+        first.decode("utf8", "replace"),
+        tail.decode("utf8", "replace"),
     )
-    if result.returncode == 1 and 'grep' in args:
+
+
+def _run(args, timeout=8, *, empty_on_miss=False):
+    code, output, _ = _collect(args, timeout)
+    if code == 1 and empty_on_miss:
         return []
-    if result.returncode:
-        raise ValueError("Command failed with exit code " + str(result.returncode))
-    return (result.stdout + (result.stderr if "logs" in args else ""))[:1400]
+    if code:
+        raise RuntimeError("Command failed with exit code " + str(code))
+    return output[:1400]
 
 
 def _git(*args):
@@ -35,11 +63,12 @@ def _git(*args):
             "git",
             "--no-pager",
             "--no-optional-locks",
-            "--literal-pathspecs",
+            *(["--literal-pathspecs"] if args[0] != "grep" else []),
             "-c",
             "core.fsmonitor=false",
             *args,
-        ]
+        ],
+        empty_on_miss=args[0] == "grep",
     )
 
 
@@ -76,14 +105,8 @@ def search_code(query: str):
         "-e",
         query,
         "--",
-        "LLMEngine",
-        "Tools",
-        "ToolCalling",
-        "Database",
-        "Runtime",
-        "Desktop/src",
-        "Voice",
-        "SessionManager",
+        "*.py",
+        "*.rs",
     )
 
 
@@ -123,20 +146,15 @@ def run_tests(suite: str = "tools"):
         "voice": "tests/test_voice.py",
         "agent": "tests/agent",
     }[suite]
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", path],
-        check=False,
-        cwd=ROOT,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=90,
+    code, _, tail = _collect(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", path], 90
     )
     from ToolCalling.tool_result import ToolResult
 
     return ToolResult(
-        "succeeded" if not result.returncode else "failed",
+        "succeeded" if not code else "failed",
         "pytest exited",
-        data=result.stdout[-1200:].decode(errors="replace"),
+        data=tail[-1200:],
     )
 
 

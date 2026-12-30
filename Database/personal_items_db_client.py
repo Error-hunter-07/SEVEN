@@ -20,7 +20,7 @@ def search(query, before_id=0):
         .execute(
             """SELECT id,kind,body,due,state FROM personal_items
         WHERE (?=0 OR id<?) AND state != 'deleted' AND instr(lower(body),lower(?))>0 ORDER BY id DESC LIMIT 10""",
-            (before_id,before_id,query),
+            (before_id, before_id, query),
         )
         .fetchall()
     )
@@ -59,17 +59,21 @@ def claim(candidate, now):
         due += max(1, (now - observed) // period + 1) * period
     with local_db.atomic_transaction():
         db = local_db.get_connection()
-        row = db.execute("""UPDATE personal_items SET due=?, state=?
+        row = db.execute(
+            """UPDATE personal_items SET due=?, state=?
             WHERE id=? AND state='active' AND due=? AND due<=? AND kind=?
-            RETURNING body""", (due, "active" if repeat else "unknown",
-                                item_id, observed, now, kind)).fetchone()
+            RETURNING body""",
+            (due, "active" if repeat else "unknown", item_id, observed, now, kind),
+        ).fetchone()
         if not row:
             return None
         if repeat:
             # An interrupted occurrence stays unknown without freezing its series.
-            item_id = db.execute("""INSERT INTO personal_items(kind,body,due,state)
+            item_id = db.execute(
+                """INSERT INTO personal_items(kind,body,due,state)
                 VALUES ('delivery',?,?,'unknown')""",
-                (f"Reminder #{item_id}", observed)).lastrowid
+                (f"Reminder #{item_id}", observed),
+            ).lastrowid
         return item_id, row[0]
 
 
@@ -101,9 +105,14 @@ def update(kind, item_id, text):
 
 
 def note_body(item_id):
-    row = local_db.get_connection().execute(
-        "SELECT body FROM personal_items WHERE kind='note' AND state='active' AND id=?", (item_id,)
-    ).fetchone()
+    row = (
+        local_db.get_connection()
+        .execute(
+            "SELECT body FROM personal_items WHERE kind='note' AND state='active' AND id=?",
+            (item_id,),
+        )
+        .fetchone()
+    )
     if not row:
         raise ValueError("No active note")
     return row[0]
@@ -111,9 +120,12 @@ def note_body(item_id):
 
 def delete(item_id, expected=None):
     # Scrub the body but retain the allocated rowid, including on legacy databases.
-    return _change("""UPDATE personal_items SET body='',state='deleted'
+    return _change(
+        """UPDATE personal_items SET body='',state='deleted'
         WHERE kind='note' AND id=? AND state='active' AND body=?""",
-        item_id, note_body(item_id) if expected is None else expected)
+        item_id,
+        note_body(item_id) if expected is None else expected,
+    )
 
 
 def snooze(item_id, minutes):
@@ -138,3 +150,24 @@ def routine(item_id):
         )
         .fetchone()
     )
+
+
+def restore_series(now):
+    """Upgrade older failed series once, without retrying uncertain notifications."""
+    with local_db.atomic_transaction():
+        db = local_db.get_connection()
+        rows = db.execute("""SELECT id,kind,due,state FROM personal_items
+            WHERE kind IN ('repeat1','repeat7') AND state IN ('unknown','failed')""").fetchall()
+        for item_id, kind, observed, status in rows:
+            period = int(kind[-1]) * 86400
+            due = observed + max(1, (now - observed) // period + 1) * period
+            if db.execute(
+                """UPDATE personal_items SET state='active',due=?
+                WHERE id=? AND state=? AND due=?""",
+                (due, item_id, status, observed),
+            ).rowcount:
+                db.execute(
+                    """INSERT INTO personal_items(kind,body,due,state)
+                    VALUES ('delivery',?,?,?)""",
+                    (f"Reminder #{item_id}", observed, status),
+                )

@@ -1,6 +1,8 @@
 """Bounded deterministic routing. Relevance never grants permission."""
+
 import json
 import re
+
 from .permissions import evaluate
 from .tool_schema import build_tool_schema
 
@@ -10,28 +12,42 @@ def matches(query, tag):
     return re.search(r"(?<!\w)" + re.escape(tag) + r"(?!\w)", query) is not None
 
 
-def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10, completed=()):
+def select(
+    query, tools, *, explicit=False, previous="", budget=8500, limit=10, completed=()
+):
     # Only read dependencies may be added after successful operations.
-    follow = {"search_files":"get_file_metadata",
-              "web_search":"read_webpage", "search_youtube":"get_youtube_transcript","list_directory":"read_file", "create_file":"read_file",
-              "set_volume":"get_volume", "create_task":"list_items",
-              "create_reminder":"list_items", "start_timer":"list_items"}
+    follow = {
+        "search_files": "get_file_metadata",
+        "web_search": "read_webpage",
+        "search_youtube": "get_youtube_transcript",
+        "list_directory": "read_file",
+        "create_file": "read_file",
+        "set_volume": "get_volume",
+        "create_task": "list_items",
+        "create_reminder": "list_items",
+        "start_timer": "list_items",
+    }
     related = {follow[name] for name in completed if name in follow}
     query = " ".join(query.casefold().split())
-    if len(query.split()) <= 6 and any(matches(query, w) for w in
-            ("it", "again", "instead", "that", "also", "और", "फिर")):
+    if len(query.split()) <= 6 and any(
+        matches(query, w)
+        for w in ("it", "again", "instead", "that", "also", "और", "फिर")
+    ):
         query += " " + previous.casefold()[:500]
     intent = set()
     for pattern, names in [
-        (r"\b(notes?|tasks?|reminders?|routines?|timers?)\b|नोट|याद दिलाना","list_items"),
-        (r"(delete|remove).*notes?|नोट.*हटा","delete_note"),
-        (r"close |minimi[sz]e |maximi[sz]e |focus |window|बंद करो","list_running_apps"),
-        (r"compare.*(images|photos|pictures)|तस्वीर.*तुलना","compare_images"),
-        (r"open.*(desktop|downloads|documents)|डेस्कटॉप","open_folder"),
-        (r"snooze.*reminder","snooze_reminder"),
-        (r"बंद करो","close_application"),
+        (
+            r"\b(notes?|tasks?|reminders?|routines?|timers?)\b|नोट|याद दिलाना",
+            "list_items",
+        ),
+        (r"(delete|remove).*notes?|नोट.*हटा", "delete_note"),
+        (r"close |minimi[sz]e |maximi[sz]e |focus |window|बंद करो", "list_running_apps"),
+        (r"compare.*(images|photos|pictures)|तस्वीर.*तुलना", "compare_images"),
+        (r"open.*(desktop|downloads|documents)|डेस्कटॉप", "open_folder"),
+        (r"snooze.*reminder", "snooze_reminder"),
+        (r"बंद करो", "close_application"),
     ]:
-        if re.search(pattern,query):
+        if re.search(pattern, query):
             intent.add(names)
     ranked = []
     for tool in tools:
@@ -40,11 +56,13 @@ def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10, 
         if tool.capability == "memory.explicit" and not explicit:
             continue
         score = sum(1 for tag in tool.tags if matches(query, tag))
-        if tool.capability.startswith("extension.") and matches(query, tool.name.replace("_", " ")):
+        if tool.capability.startswith("extension.") and matches(
+            query, tool.name.replace("_", " ")
+        ):
             score += 5
         if tool.name in intent:
             score += 8
-        if tool.name in related:
+        if tool.name in related and tool.execution_policy is None:
             score += 3
         if tool.name == "calculate" and re.search(r"\d\s*[-+*/%^]\s*\d", query):
             score += 2
@@ -60,8 +78,18 @@ def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10, 
     for _, name, tool in sorted(ranked)[:20]:
         # Byte limit is deterministic across local tokenizers. Full payload
         # validation still runs against the configured context window.
-        size = len(json.dumps([name, tool.description,
-                               build_tool_schema(tool.parameters, tool.func)]).encode()) + 100
+        size = (
+            len(
+                json.dumps(
+                    [
+                        name,
+                        tool.description,
+                        build_tool_schema(tool.parameters, tool.func),
+                    ]
+                ).encode()
+            )
+            + 100
+        )
         if len(selected) < limit and size <= budget:
             selected.add(name)
             budget -= size

@@ -2,11 +2,14 @@
 
 import ipaddress
 import json
+import math
 import re
 import socket
 import time
+from concurrent.futures import Future
 from contextvars import ContextVar
 from functools import lru_cache
+from threading import BoundedSemaphore, Thread
 from urllib.parse import quote, urlencode, urlsplit
 
 import urllib3
@@ -58,17 +61,56 @@ def _fetch(url, bucket):
 
 def _get(url, **params):
     url += "?" + urlencode(params) if params else ""
-    return _fetch(url, int(time.time() // 120))
+    from ToolCalling.execution import current
+
+    ctx = current.get()
+    deadline = ctx.deadline if ctx else time.monotonic() + 12
+    return _bounded(lambda: _fetch(url, int(time.time() // 120)), deadline)
 
 
-def _result(url, data):
-    if not data or (url.endswith("/forecast") and not isinstance(data.get("current",{}).get("temperature_2m"),(float,int))):
+def _result(url, data, *, provider=False, result_link=None):
+    if not data:
         from ToolCalling.tool_result import failure
-        return failure("UNAVAILABLE","No usable provider data")
+
+        return failure("NO_RESULTS", "No matching results")
     cards = sources.get()
-    if cards is not None and url not in cards:
-        cards.append(url)
+    if cards is not None:
+        if provider:
+            # Identity is local to this turn. Never copy search terms to provider URLs.
+            link = url
+            if (
+                result_link
+                and result_link.startswith("https://")
+                and result_link.isprintable()
+            ):
+                parsed = urlsplit(result_link)
+                if (
+                    parsed.hostname
+                    and parsed.username is None
+                    and chr(92) not in result_link
+                ):
+                    link = result_link
+            cards.append(
+                {
+                    "id": len(cards) + 1,
+                    "url": link,
+                    "provider": urlsplit(url).hostname,
+                    "kind": "Provider" if link == url else "Result",
+                }
+            )
+        elif url not in cards:
+            cards.append(url)
     return {"source": url, "untrusted_external_data": data}
+
+
+def _number(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def _missing():
+    from ToolCalling.tool_result import failure
+
+    return failure("UNAVAILABLE", "Provider omitted requested data")
 
 
 @expose("search|web|internet|online|खोज")
@@ -89,8 +131,7 @@ def web_search(query: str):
     ]
     if not links:
         raise ValueError("No accessible results")
-    # Keep provider-only cards distinct without copying queries into URLs.
-    return _result(url + "#search-" + str(len(sources.get() or [])+1), links)
+    return _result(url, links, provider=True, result_link=links[0][1])
 
 
 @expose("website|webpage|article|https|link")
@@ -109,24 +150,32 @@ def read_webpage(url: str):
 @expose("weather|forecast|temperature|मौसम")
 def get_weather(city: str):
     """Send city to Open-Meteo for current and daily weather."""
-    place = json.loads(
+    places = json.loads(
         _get("https://geocoding-api.open-meteo.com/v1/search", name=city, count=1)
-    )["results"][0]
+    ).get("results")
+    if not places:
+        from ToolCalling.tool_result import failure
+
+        return failure("NO_RESULTS", "Location not found")
+    place = places[0]
+    if not all(_number(place.get(k)) for k in ("latitude", "longitude")):
+        return _missing()
     url = "https://api.open-meteo.com/v1/forecast"
-    return _result(
-        url,
-        json.loads(
-            _get(
-                url,
-                latitude=place["latitude"],
-                longitude=place["longitude"],
-                current="temperature_2m,wind_speed_10m",
-                daily="temperature_2m_max,precipitation_probability_max",
-                timezone="auto",
-                forecast_days=3,
-            )
-        ),
+    forecast = json.loads(
+        _get(
+            url,
+            latitude=place["latitude"],
+            longitude=place["longitude"],
+            current="temperature_2m,wind_speed_10m",
+            daily="temperature_2m_max,precipitation_probability_max",
+            timezone="auto",
+            forecast_days=3,
+        )
     )
+    if not _number((forecast.get("current") or {}).get("temperature_2m")):
+        return _missing()
+    forecast["location"] = [place.get("name", city), place.get("country")]
+    return _result(url, forecast, provider=True)
 
 
 @expose("news|headlines|समाचार")
@@ -135,12 +184,13 @@ def get_news(query: str = "world"):
     from defusedxml.ElementTree import fromstring
 
     url = "https://news.google.com/rss/search"
+    articles = [
+        (i.findtext("title"), i.findtext("pubDate"), i.findtext("link"))
+        for i in fromstring(_get(url, q=query)).findall(".//item")
+        if i.findtext("title") and i.findtext("link")
+    ][:3]
     return _result(
-        url,
-        [
-            (i.findtext("title"), i.findtext("pubDate"), i.findtext("link"))
-            for i in fromstring(_get(url, q=query)).findall(".//item")[:3]
-        ],
+        url, articles, provider=True, result_link=articles[0][2] if articles else None
     )
 
 
@@ -148,6 +198,28 @@ def get_news(query: str = "world"):
 def search_youtube(query: str):
     """Search public YouTube pages via DuckDuckGo."""
     return web_search("site:youtube.com/watch " + query)
+
+
+# Socket timeouts alone cannot bound DNS or a response that trickles bytes.
+# Limit stalled workers across turns and never let late data publish a card.
+_slots = BoundedSemaphore(3)
+
+
+def _bounded(fetch, deadline):
+    if not _slots.acquire(blocking=False):
+        raise TimeoutError
+    result = Future()
+
+    def work():
+        try:
+            result.set_result(fetch())
+        except Exception as exc:  # noqa: BLE001 - transfer provider errors to the caller
+            result.set_exception(exc)
+        finally:
+            _slots.release()
+
+    Thread(target=work, daemon=True).start()
+    return result.result(timeout=max(0, deadline - time.monotonic()))
 
 
 @expose("transcript|youtube|captions")
@@ -158,17 +230,28 @@ def get_youtube_transcript(video_id: str, offset: int = 0):
     if not re.fullmatch("[A-Za-z0-9_-]{11}", video_id):
         raise ValueError("Invalid ID")
     import requests
+
     from ToolCalling.execution import current
-    deadline = min(time.monotonic()+12,current.get().deadline if current.get() else float("inf"))
+
+    deadline = min(
+        time.monotonic() + 12, current.get().deadline if current.get() else float("inf")
+    )
+
     class CaptionSession(requests.Session):
-        def request(self,*args,**kwargs):
-            remaining = deadline-time.monotonic()
-            if remaining<=0:
+        def request(self, *args, **kwargs):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise TimeoutError
-            kwargs["timeout"]=(min(3,remaining/2), min(5,remaining/2))
-            return super().request(*args,**kwargs)
-    with CaptionSession() as client:
-        rows = YouTubeTranscriptApi(http_client=client).fetch(video_id,languages=["en","hi"])
+            kwargs["timeout"] = (min(3, remaining / 2), min(5, remaining / 2))
+            return super().request(*args, **kwargs)
+
+    def fetch():
+        with CaptionSession() as client:
+            return YouTubeTranscriptApi(http_client=client).fetch(
+                video_id, languages=["en", "hi"]
+            )
+
+    rows = _bounded(fetch, deadline)
     return _result(
         "https://www.youtube.com/watch?v=" + video_id,
         " ".join(r.text for r in rows)[offset : offset + 1200],
@@ -179,7 +262,10 @@ def get_youtube_transcript(video_id: str, offset: int = 0):
 def get_crypto_price(coin: str):
     """Send CoinGecko ID to CoinGecko for USD and INR quotes."""
     url = "https://api.coingecko.com/api/v3/simple/price"
-    return _result(url, json.loads(_get(url, ids=coin, vs_currencies="usd,inr")))
+    prices = json.loads(_get(url, ids=coin, vs_currencies="usd,inr"))
+    if not all(_number(prices.get(coin, {}).get(k)) for k in ("usd", "inr")):
+        return _missing()
+    return _result(url, prices, provider=True)
 
 
 @expose("stock|shares|ticker")
@@ -187,6 +273,13 @@ def get_stock_price(symbol: str):
     """Request latest available quote from Yahoo Finance, possibly delayed."""
     url = "https://query1.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe="")
     m = json.loads(_get(url))["chart"]["result"][0]["meta"]
+    if (
+        not _number(m.get("regularMarketPrice"))
+        or not _number(m.get("regularMarketTime"))
+        or not m.get("currency")
+        or not m.get("symbol")
+    ):
+        return _missing()
     return _result(
         url,
         {
@@ -201,7 +294,10 @@ def convert_currency(amount: float, base: str, target: str):
     """Get reference exchange rates from Frankfurter using currency codes."""
     url = "https://api.frankfurter.dev/v1/latest"
     data = json.loads(_get(url, base=base.upper(), symbols=target.upper()))
-    return _result(url, [data["date"], amount * data["rates"][target.upper()], target])
+    rate = data.get("rates", {}).get(target.upper())
+    if not _number(rate) or not data.get("date"):
+        return _missing()
+    return _result(url, [data["date"], amount * rate, target], provider=True)
 
 
 @expose("holidays|holiday")

@@ -105,7 +105,7 @@ class AgentTurnService:
             failures = [name for name, status in actions if status != "succeeded"]
             if is_explicit_request(query) and ("store_semantic_memory", "succeeded") not in actions:
                 issues.append("No verified long-term memory save")
-                answer = "I could not verify a long-term memory save."
+                answer = ("Your personal note was created. " if ("create_note","succeeded") in actions else "") + "I could not verify a long-term memory save."
             if issues and not failures:
                 failures = list(dict.fromkeys(issues))
             status = "partial" if failures else loop.status

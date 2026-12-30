@@ -29,8 +29,12 @@ def running():
     stop = Event()
 
     def poll():
+        restored=False
         while not stop.wait(5):
             try:
+                if not restored:
+                    items.restore_series(time.time())
+                    restored=True
                 deliver()
             except Exception:
                 logging.getLogger(__name__).exception("Reminder poll failed")

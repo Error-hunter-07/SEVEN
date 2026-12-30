@@ -189,10 +189,15 @@ impl Message {
             }
             // Only the backend can supply source cards. Generated links stay in Markdown.
             for (index, source) in items_of(&self.data["sources"]).iter().enumerate() {
-                let Some(url) = source.as_str().filter(|s| s.starts_with("https://")) else {
+                let Some(url) = source
+                    .as_str()
+                    .or_else(|| source["url"].as_str())
+                    .filter(|s| s.starts_with("https://"))
+                else {
                     continue;
                 };
                 let domain = url[8..].split('/').next().unwrap_or_default().to_owned();
+                let label = source["kind"].as_str().unwrap_or("Source");
                 let link = url.to_owned();
                 row = row.child(
                     div()
@@ -205,7 +210,7 @@ impl Message {
                         .bg(rgb(0x292b30))
                         .cursor_pointer()
                         .hover(|d| d.bg(rgb(0x383b42)))
-                        .child(format!("Source  ·  {domain}  ↗"))
+                        .child(format!("{label} {}  ·  {domain}  ↗", index + 1))
                         .on_click(move |_, _, cx| cx.open_url(&link)),
                 );
             }

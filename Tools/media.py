@@ -20,15 +20,10 @@ async def _control(action, seconds=0):
     if action == "seek":
         timeline = session.get_timeline_properties()
         from datetime import datetime, timezone
-        playback = session.get_playback_info()
-        pos = timeline.position.total_seconds()
-        if playback.playback_status.name == "PLAYING":
-            age = (datetime.now(timezone.utc)-timeline.last_updated_time).total_seconds()
-            pos += max(0,age)*(playback.playback_rate or 1.0)
-        pos = max(timeline.min_seek_time.total_seconds(), pos+seconds)
-        end = timeline.max_seek_time.total_seconds() or timeline.end_time.total_seconds()
-        if end>0:
-            pos = min(end,pos)
+
+        pos = _seek_position(
+            timeline, session.get_playback_info(), seconds, datetime.now(timezone.utc)
+        )
         ok = await session.try_change_playback_position_async(int(pos * 10000000))
     else:
         ok = await getattr(session, "try_" + action + "_async")()
@@ -107,13 +102,14 @@ def microphone():
 def mute_microphone(muted: bool = True):
     """Change mute on the default multimedia input only."""
     from ToolCalling.execution import budget
+
     device = microphone()
     state = budget.get()
-    if state and state.approved_targets[("mute_microphone",None)] != device.id:
+    if state and state.approved_targets[("mute_microphone", None)] != device.id:
         raise ValueError("Default microphone changed")
     mic = device.EndpointVolume
     mic.SetMute(int(muted), None)
-    return {"endpoint":device.FriendlyName,"muted": bool(mic.GetMute())}
+    return {"endpoint": device.FriendlyName, "muted": bool(mic.GetMute())}
 
 
 @expose("app volume|spotify|volume", "change")
@@ -131,3 +127,18 @@ def set_app_volume(executable: str, percent: int):
     for session in matches:
         session.SimpleAudioVolume.SetMasterVolume(percent / 100, None)
     return {"changed": len(matches)}
+
+
+def _seek_position(timeline, playback, seconds, now):
+    """Project a playing timeline to now before applying a relative seek."""
+    pos = timeline.position.total_seconds()
+    if playback.playback_status.name.upper() == "PLAYING":
+        age = (now - timeline.last_updated_time).total_seconds()
+        pos += max(0, age) * (
+            1.0 if playback.playback_rate is None else playback.playback_rate
+        )
+    pos = max(timeline.min_seek_time.total_seconds(), pos + seconds)
+    end = timeline.max_seek_time.total_seconds() or timeline.end_time.total_seconds()
+    if end > 0:
+        pos = min(end, pos)
+    return pos

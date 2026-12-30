@@ -27,6 +27,9 @@ def _save(image, filename):
 @expose("screenshot|capture screen", "change")
 def capture_screen(filename: str):
     """Save primary screen including visible private content to a new document PNG."""
+    from .extensions import validate
+
+    validate("capture_screen", {"filename": filename})
     return _save(_grab(), filename)
 
 
@@ -35,6 +38,9 @@ def capture_window(title: str, filename: str):
     """Save a named window to a new document PNG."""
     if not title.strip():
         raise ValueError("Select a named window")
+    from .extensions import validate
+
+    validate("capture_window", {"filename": filename, "title": title})
     return _save(_grab(title), filename)
 
 

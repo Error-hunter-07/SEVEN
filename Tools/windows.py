@@ -34,7 +34,11 @@ def get_active_window():
     """Read the foreground window title."""
     import win32gui as gui
 
-    return gui.GetWindowText(gui.GetForegroundWindow())
+    from ToolCalling.execution import budget
+
+    state = budget.get()
+    hwnd = state.approved_targets.get(("get_active_window", None)) if state else None
+    return gui.GetWindowText(hwnd or gui.GetForegroundWindow())
 
 
 def _handle(title):

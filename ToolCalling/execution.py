@@ -1,8 +1,9 @@
 """Per-call timing and cooperative cancellation for handlers that opt in."""
-from contextvars import ContextVar
+
 from collections import deque
-from dataclasses import dataclass, replace, field
 from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from threading import Event
 from time import monotonic
 from uuid import uuid4

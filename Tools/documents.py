@@ -110,7 +110,7 @@ def read_pdf(filename: str, page: int = 1):
     pages = PdfReader(_path(filename)).pages
     if page > len(pages):
         raise ValueError("Invalid page")
-    return pages[page-1].extract_text()[:1300]
+    return pages[page - 1].extract_text()[:1300]
 
 
 @expose("word|docx")
@@ -216,26 +216,31 @@ def rename_file(source: str, destination: str):
 def compress_files(filenames: str, archive: str):
     """Create ZIP from comma-separated relative filenames."""
     import tempfile
+
     files, target = _archive_inputs(filenames, archive)
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
-        staged = Path(temp)/"payload.zip"
-        with ZipFile(staged,"x",compression=8) as z:
+        staged = Path(temp) / "payload.zip"
+        with ZipFile(staged, "x", compression=8) as z:
             for p in files:
-                z.write(p,p.name)
+                z.write(p, p.name)
         # Publish the finished archive atomically without replacing an existing file.
-        os.link(staged,target)
+        os.link(staged, target)
     return "Compressed"
 
 
 def _archive_inputs(filenames, archive):
     files = [_path(s.strip()) for s in filenames.split(",")]
     target = _path(archive)
-    if (target.exists() or target.suffix.lower() != ".zip" or len(files)>500
+    if (
+        target.exists()
+        or target.suffix.lower() != ".zip"
+        or len(files) > 500
         or len({p.name.casefold() for p in files}) != len(files)
         or not all(p.is_file() for p in files)
-        or sum(p.stat().st_size for p in files)>15000000):
+        or sum(p.stat().st_size for p in files) > 15000000
+    ):
         raise ValueError("Require distinct regular files and a new ZIP")
-    return files,target
+    return files, target
 
 
 @expose("extract|unzip", "change")

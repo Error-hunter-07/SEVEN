@@ -59,6 +59,8 @@ def parse_tool_calls(text):
             continue
         if "arguments" not in parsed:
             parsed["arguments"] = {}
+        if not isinstance(parsed["arguments"],dict):
+            parsed["invalid_arguments"]=True
         tool_calls.append(parsed)
 
     return tool_calls

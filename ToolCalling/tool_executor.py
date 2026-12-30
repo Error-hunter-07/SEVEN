@@ -59,13 +59,15 @@ def execute_tool_calls(
                 args = normalize(tool, args)
                 call = dict(call, arguments=args)
             key = (call.get("tool"), json.dumps(args, sort_keys=True, allow_nan=False))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OSError, OverflowError):
             return failure("INVALID_ARGUMENTS", "Invalid tool arguments.").encode()
         if key not in seen:
             tool = registry.get_tool(call.get("tool"))
             # Both wire formats reach this gate before any journal or handler.
             state = execution.budget.get()
             parent = execution.current.get()
+            if state.cancelled.is_set():
+                return failure("CANCELLED","Turn cancelled").encode()
             if parent:
                 parent.check()
             if key in state.refused:
@@ -74,6 +76,8 @@ def execute_tool_calls(
                 return failure("LIMIT", "Turn call limit reached.").encode()
             state.remaining -= 1
             refusal = check_permission(tool, args, turn_id) if tool else None
+            if state.cancelled.is_set():
+                return failure("CANCELLED","Turn cancelled").encode()
             if parent:
                 parent.check()
             if refusal:
@@ -115,7 +119,7 @@ def execute_tool_calls(
             "tool": name,
             "arguments": args,
             "call_id": call_id,
-            "invalid_arguments": args is None,
+            "invalid_arguments": not isinstance(args,dict),
         })
 
     ids = [c["call_id"] for c in api_calls]

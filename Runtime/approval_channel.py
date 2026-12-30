@@ -38,6 +38,19 @@ class Commands:
         try:
             decision = self._wait(req)
             log.info("Approval %s: %s", req.name, decision)
+            if decision == "once" and req.name in {
+                "capture_screen","capture_window","extract_screen_text","analyze_screen","describe_error"
+            }:
+                import sys
+                if sys.platform=="win32":
+                    import win32gui
+                    # The client removes its floating popup after a decision.
+                    # Fail closed if Windows still reports it as visible.
+                    until=min(req.expires,time.monotonic()+2)
+                    while win32gui.FindWindow(None,"SEVEN · Permission required"):
+                        if time.monotonic()>=until:
+                            return "timeout"
+                        time.sleep(0.03)
             return decision
         finally:
             self.emit(kind="approval_closed", id=req.id)

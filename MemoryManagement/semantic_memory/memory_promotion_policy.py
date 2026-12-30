@@ -18,7 +18,12 @@ def is_temporary_instruction(text):
 
 
 def is_explicit_request(query):
-    return bool(_EXPLICIT.match(query)) and not is_temporary_instruction(query)
+    if is_temporary_instruction(query):
+        return False
+    if not re.search(r"(?i)\b(?:make|create|write) (?:a )?note\b",query):
+        return bool(_EXPLICIT.match(query))
+    clauses = re.split(r"(?i)\s+(?:and|also)\s+(?:also\s+)?",query)
+    return any(_EXPLICIT.match(clause) and not is_temporary_instruction(clause) for clause in clauses)
 
 
 def is_eligible_for_promotion(text, source, scope="user"):

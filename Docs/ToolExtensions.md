@@ -41,7 +41,7 @@ List visible windows before focusing, minimizing, maximizing or closing by uniqu
 
 ## Media
 
-Playback uses the current Windows media session. Signed seek values move relative to the current position. Players can reject operations. List outputs before switching by ID. Mixer changes affect every matching executable session. System microphone mute affects all apps.
+Playback uses the current Windows media session. Signed seek values move relative to the current position. Players can reject operations. List outputs before switching by ID. Mixer changes affect every matching executable session. Microphone mute targets the named default multimedia input. A change of default device during approval cancels the operation.
 
 | Call | Approval | Purpose |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ Playback uses the current Windows media session. Signed seek values move relativ
 | `media_seek(seconds: int)` | change | Seek by signed seconds relative to current position. |
 | `list_audio_devices()` | read | List active Windows playback devices by name and ID. |
 | `switch_audio_device(device_id: str)` | change | Change default Windows output by listed device ID. |
-| `mute_microphone(muted: bool = True)` | change | Change system microphone mute state for all applications. |
+| `mute_microphone(muted: bool = True)` | change | Change mute on the default multimedia input only. |
 | `set_app_volume(executable: str, percent: int)` | change | Set mixer level for matching executable sessions from 0 to 100. |
 
 ## Documents
@@ -78,7 +78,7 @@ Set SEVEN_DOCUMENT_ROOT before launch to a dedicated local folder, otherwise use
 
 ## Workflows
 
-Daily and weekly reminders repeat at fixed elapsed intervals. Missed periods coalesce. Checklists create individually completable tasks. Save routines as a JSON list, for example `[{"tool":"start_timer","arguments":{"minutes":25}}]`. Up to five allowlisted steps run through normal dispatch. A failed step stops later actions without undoing prior steps. Briefing weather needs the internet group.
+Daily and weekly reminders repeat at fixed elapsed intervals. Missed periods coalesce. The scheduler advances the next due time when claiming a delivery. A separate delivery record preserves the outcome even if the process stops. Unknown deliveries are never replayed automatically. Checklists create individually completable tasks. Save routines as a JSON list, for example `[{"tool":"start_timer","arguments":{"minutes":25}}]`. Up to five allowlisted steps run through normal dispatch. A failed step stops later actions without undoing prior steps. Briefing weather needs the internet group.
 
 | Call | Approval | Purpose |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ Daily and weekly reminders repeat at fixed elapsed intervals. Missed periods coa
 
 ## Vision
 
-One approval covers one capture. Only explicit screenshot tools save PNG files. Screen descriptions and error explanations require a multimodal model on local port 8081. OCR uses installed Windows recognition languages. Selection reads require Windows UI Automation support. Bring sensitive windows out of view before approving.
+One approval covers one capture. Only explicit screenshot tools save PNG files. The default low-VRAM deployment runs without a projector. Model-based image analysis, screen descriptions and error explanations require a separately provisioned multimodal server and are outside this configuration. OCR uses installed Windows recognition languages. Selection reads require Windows UI Automation support. Bring sensitive windows out of view before approving.
 
 | Call | Approval | Purpose |
 | --- | --- | --- |

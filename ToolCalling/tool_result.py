@@ -1,6 +1,7 @@
 """Tool outcomes remain machine-readable in both model protocols."""
-from dataclasses import asdict, dataclass
+
 import json
+from dataclasses import asdict, dataclass
 
 
 @dataclass(frozen=True)
@@ -24,19 +25,51 @@ class ToolResult:
             for key in ("message", "record_id", "error_code", "status"):
                 if payload[key]:
                     payload[key] = str(payload[key])[:72]
-            if isinstance(self.data,list):
-                for width in (128,64,32,12,0):
-                    payload["data"] = [{k:(v[:width] if isinstance(v,str) and k not in ("id","state","kind") else v)
-                                       for k,v in row.items()} if isinstance(row,dict) else row for row in self.data]
-                    if len(json.dumps(payload,default=str,ensure_ascii=False))<=2000:
-                        return json.dumps(payload,default=str,ensure_ascii=False)
-                while payload["data"] and len(json.dumps(payload,default=str,ensure_ascii=False))>2000:
-                    payload["data"].pop()
-                return json.dumps(payload,default=str,ensure_ascii=False)
-            payload["data"] = str(self.data)[:1400]
-            while len(json.dumps(payload, ensure_ascii=False)) > 2000 and payload["data"]:
-                payload["data"] = payload["data"][:-100]
-            text = json.dumps(payload, ensure_ascii=False)
+
+            # Shorten free text before dropping whole rows. Never clip identifiers,
+            # URLs or filenames into new, potentially actionable targets.
+            def shorten(value, width):
+                if isinstance(value, dict):
+                    return {
+                        key: (
+                            item[:width]
+                            if isinstance(item, str)
+                            and key
+                            in {
+                                "text",
+                                "body",
+                                "message",
+                                "extract",
+                                "description",
+                                "untrusted_external_data",
+                            }
+                            else shorten(item, width)
+                        )
+                        for key, item in value.items()
+                    }
+                if isinstance(value, (list, tuple)):
+                    return [shorten(item, width) for item in value]
+                return value
+
+            for width in (1200, 512, 256, 128, 64, 32, 12, 0):
+                payload["data"] = (
+                    self.data[:width]
+                    if isinstance(self.data, str)
+                    else shorten(self.data, width)
+                )
+                text = json.dumps(payload, default=str, ensure_ascii=False)
+                if len(text) <= 2000:
+                    return text
+            data = payload["data"]
+            while len(text) > 2000 and isinstance(data, (list, dict)) and data:
+                if isinstance(data, list):
+                    data.pop()
+                else:
+                    data.popitem()
+                text = json.dumps(payload, default=str, ensure_ascii=False)
+            if len(text) > 2000:
+                payload["data"] = None
+                text = json.dumps(payload, default=str, ensure_ascii=False)
         return text
 
 
