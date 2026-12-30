@@ -122,16 +122,28 @@ def web_search(query: str):
     soup = BeautifulSoup(_get(url, q=query), "html.parser")
     from urllib.parse import parse_qs
 
-    links = [
-        (
-            a.get_text(strip=True),
-            parse_qs(urlsplit(a["href"]).query).get("uddg", [a["href"]])[0],
+    links = []
+    for anchor in soup.select("a.result__a[href]"):
+        href = anchor["href"]
+        link = parse_qs(urlsplit(href).query).get("uddg", [href])[0]
+        if not link.startswith("https://") or not link.isprintable() or len(link) > 400:
+            continue
+        container = anchor.find_parent(class_="result")
+        snippet = container.select_one(".result__snippet") if container else None
+        links.append(
+            {
+                "title": anchor.get_text(" ", strip=True)[:140],
+                "url": link,
+                "extract": snippet.get_text(" ", strip=True)[:280] if snippet else "",
+            }
         )
-        for a in soup.select("a.result__a[href]")[:5]
-    ]
+        if len(links) == 4:
+            break
     if not links:
-        raise ValueError("No accessible results")
-    return _result(url, links, provider=True, result_link=links[0][1])
+        from ToolCalling.tool_result import failure
+
+        return failure("NO_RESULTS", "Search returned no accessible results.")
+    return _result(url, links, provider=True, result_link=links[0]["url"])
 
 
 @expose("website|webpage|article|https|link")

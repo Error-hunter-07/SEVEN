@@ -12,6 +12,16 @@ def matches(query, tag):
     return re.search(r"(?<!\w)" + re.escape(tag) + r"(?!\w)", query) is not None
 
 
+def current_store_offer(query):
+    """A current giveaway lookup needs external evidence, not just today's date."""
+    text = query.casefold()
+    return bool(
+        re.search(r"\bepic(?: games)?(?: store)?\b", text)
+        and re.search(r"\b(?:free games?|giveaways?|games? (?:is |are )?free)\b", text)
+        and re.search(r"\b(?:today|currently|now|this week|current|latest)\b", text)
+    )
+
+
 def select(
     query, tools, *, explicit=False, previous="", budget=8500, limit=10, completed=()
 ):
@@ -34,7 +44,7 @@ def select(
         for w in ("it", "again", "instead", "that", "also", "और", "फिर")
     ):
         query += " " + previous.casefold()[:500]
-    intent = set()
+    intent = {"web_search"} if current_store_offer(query) else set()
     for pattern, names in [
         (
             r"\b(notes?|tasks?|reminders?|routines?|timers?)\b|नोट|याद दिलाना",

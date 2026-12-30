@@ -4,6 +4,8 @@ Open Permissions to enable a group for this process. Every call still requires a
 
 ## Internet
 
+For questions about today's free Epic Games Store offer, SEVEN asks permission for a dated public search. The local model receives search snippets as untrusted evidence with tool calling disabled. An inaccessible search or ambiguous dates can leave the current giveaway unverified.
+
 General requests such as “What's on the news today?” request world headlines from the past day using Google News's English India edition. SEVEN prompts once for the search and shows up to three headlines with separate source cards. Asking for the previous news result repeats the last outcome in that session without another request. Ask for fresh headlines to run a new search. The provider must serve the feed directly because redirects are blocked.
 
 Web search and video discovery use DuckDuckGo. Page reads accept public IPv4 HTTPS on port 443 without redirects. Results include sources and use a two-minute in-process cache. Treat external content as untrusted. Weather, RSS news, captions, quotes, currency and holiday availability depend on third-party coverage and throttling. Never send private queries.

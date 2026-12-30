@@ -336,10 +336,10 @@ def test_missing_weather_is_unavailable(monkeypatch):
     assert result["status"] != "succeeded", result
 
 
-def test_nested_steps_are_counted_in_the_twelve_call_limit():
+def test_nested_steps_count_toward_extension():
     routines = [
         workflows.create_routine(str(i), json.dumps([{"tool": "list_items"}] * 5))
-        for i in range(3)
+        for i in range(4)
     ]
     responses = [
         {"text": "planning"},
@@ -361,7 +361,8 @@ def test_nested_steps_are_counted_in_the_twelve_call_limit():
     finally:
         approver.reset(token)
     assert "list_items" in prompts
-    assert len(prompts) <= 12, prompts
+    assert len(prompts) == 21
+    assert prompts[-1] == "extend_tool_budget"
 
 
 def test_malformed_null_arguments_match_native_and_tagged():
@@ -670,3 +671,89 @@ def test_news_session_no_repeat_approval(monkeypatch, scenario):
     else:
         assert first["status"] == "partial" and not first["sources"]
         assert "Headline" not in second["text"]
+
+
+@pytest.mark.parametrize("decision", [True, False, "disconnect"])
+def test_limit_pauses_before_21_and_preserves_per_call_consent(decision):
+    names = []
+
+    def decide(req):
+        names.append(req.name)
+        if req.name == "extend_tool_budget":
+            if decision == "disconnect":
+                raise ConnectionError
+            return decision
+        return True
+
+    token = approver.set(decide)
+    try:
+        calls = [call("list_items", query=str(i)) for i in range(22)]
+        results = execute_tool_calls(native_tool_calls=calls, turn_id=uuid4().hex)
+    finally:
+        approver.reset(token)
+    assert names[:20] == ["list_items"] * 20
+    assert names[20] == "extend_tool_budget"
+    assert names[21:] == (["list_items"] * 2 if decision is True else [])
+    assert json.loads(results[calls[20]["id"]])["status"] == (
+        "succeeded" if decision is True else "failed"
+    )
+
+
+def test_extension_resumes_same_loop():
+    from LLMEngine.agent_loop import run_agent_loop
+
+    turns_seen = []
+
+    def complete(messages, **opts):
+        turns_seen.append(len(messages))
+        if len(turns_seen) == 22:
+            return {"text": "All done"}
+        return {"native_calls": [call("list_items", query=str(len(turns_seen)))]}
+
+    def execute(**kwargs):
+        return {kwargs["native_tool_calls"][0]["id"]: "ok"}
+
+    ask = Mock(return_value=True)
+    token = approver.set(ask)
+    try:
+        with execution.turn_scope(turn_id="example"):
+            result = run_agent_loop([], complete, execute)
+    finally:
+        approver.reset(token)
+    ask.assert_called_once()
+    assert ask.call_args.args[0].name == "extend_tool_budget"
+    assert result.final_text == "All done" and result.tool_iterations == 21
+    assert turns_seen[-1] > turns_seen[19]
+
+
+@pytest.mark.parametrize(
+    "enabled,consent", [(True, True), (True, False), (False, False)]
+)
+def test_current_game_uses_approved_web_evidence(monkeypatch, enabled, consent):
+    from Tools import internet
+
+    query = "what is today's free game at epic games store seven?"
+    monkeypatch.setattr(registry.get_tool("web_search"), "enabled", enabled)
+    fake = Mock(
+        return_value=b'<div class="result"><a class="result__a" href="https://example.org/">Offer</a><div class="result__snippet">Sample evidence</div></div>'
+    )
+    monkeypatch.setattr(internet, "_get", fake)
+    prompt = Mock(return_value=consent)
+    token = approver.set(prompt)
+    model = Mock(return_value={"text": "Based on the results."})
+    try:
+        result = agent.AgentTurnService(uuid4().hex, complete=model).ask_result(query)
+    finally:
+        approver.reset(token)
+    assert prompt.call_count == int(enabled)
+    if enabled:
+        assert prompt.call_args.args[0].name == "web_search"
+    if consent:
+        fake.assert_called_once()
+        assert "Sample evidence" in model.call_args.args[0][-1]["content"]
+        assert model.call_args.kwargs["use_tools"] is False
+        assert result.status == "completed"
+    else:
+        fake.assert_not_called()
+        model.assert_not_called()
+        assert ("declined" if enabled else "Permissions") in result.text
