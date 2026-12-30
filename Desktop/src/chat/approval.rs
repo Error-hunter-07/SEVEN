@@ -3,13 +3,19 @@ use super::*;
 impl Chat {
     // Reply with only the backend nonce and choice. Targets are immutable.
     pub(super) fn approval(&self, cx: &Context<Self>) -> Div {
+        let risk = field(&self.progress, "risk");
+        let destructive = risk == "extension.destructive";
         let mut choices = div().flex().flex_wrap().gap_1();
         for (action, label) in [
             ("deny", "Deny"),
             ("once", "Allow once"),
+            ("block_site", "Block site"),
             ("session", "This session"),
             ("always", "Always"),
         ] {
+            if action == "block_site" && field(&self.progress, "tool") != "read_webpage" {
+                continue;
+            }
             if matches!(action, "session" | "always") && self.progress["reusable"] != true {
                 continue;
             }
@@ -40,8 +46,13 @@ impl Chat {
             .text_sm()
             .child(
                 div()
-                    .text_color(rgb(ACCENT))
-                    .child("Permission required · 60 seconds"),
+                    .text_color(rgb(if destructive { 0xff9188 } else { ACCENT }))
+                    .child(match risk {
+                        "extension.destructive" => "Potential data loss · 60 seconds",
+                        "extension.change" => "Approve change · 60 seconds",
+                        "extension.read" => "One-time access · 60 seconds",
+                        _ => "Permission required · 60 seconds",
+                    }),
             )
             .child(div().text_lg().child(human(field(&self.progress, "tool"))))
             .child(

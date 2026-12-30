@@ -17,3 +17,9 @@ CLI and desktop present the normalized target for up to 60 seconds. Only a match
 Open **Permissions** in chat or enter `/permissions`. The CLI lists grants for the same command. Review the exact target and scope, revoke a single grant in the desktop panel, or clear all grants. A revocation affects future calls. It cannot undo a completed action.
 
 The Wikipedia switch applies to this process only and is separate from remembered grants. With it on, try “search Wikipedia about Saturn”. SEVEN routes this through the registered search tool and asks before sharing the query each time. Denying a request leaves the network untouched. This switch only covers English and Hindi Wikipedia.
+
+## Optional groups and web access
+
+The Permissions panel shows active groups, tool counts and a short scope description in both layouts. Turn off all groups removes optional schemas for this process. Wikipedia and existing grants have independent controls. Read, change and potential data loss prompts show the requested target. Only approve actions you recognize.
+
+**Block site** declines a page read and suppresses subsequent read_webpage requests to that exact hostname until you unblock it, reset grants or restart. This does not filter other providers, subdomains or links opened by hand. **Source** cards open the reported service or page in your browser. They indicate where data came from and do not validate a model claim.
