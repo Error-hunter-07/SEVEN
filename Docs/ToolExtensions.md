@@ -13,3 +13,7 @@ List visible windows before focusing, minimizing, maximizing or closing by uniqu
 ## media
 
 Playback uses the current Windows media session. Signed seek values move relative to the current position. Players can reject operations. List outputs before switching by ID. Mixer changes affect every matching executable session. System microphone mute affects all apps.
+
+## documents
+
+Set SEVEN_DOCUMENT_ROOT before launch to a dedicated local folder, otherwise use ~/.seven/workspace. Use slash-separated relative names. Search scans up to 500 top-level entries. Documents are limited to 16 MB. Summaries extract five sentences from up to 100k characters or 25 PDF pages. ZIP extraction requires flat supported names and a new destination. Use trusted documents only. Interrupted writes may leave partial output.

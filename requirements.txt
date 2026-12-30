@@ -53,3 +53,8 @@ screen-brightness-control>=0.24 ; sys_platform == 'win32'
 winrt-Windows.Media.Control ; sys_platform == 'win32'
 winrt-Windows.Foundation ; sys_platform == 'win32'
 winrt-Windows.Media ; sys_platform == 'win32'
+
+pypdf>=6
+python-docx>=1.2
+openpyxl>=3.1
+Pillow>=11
