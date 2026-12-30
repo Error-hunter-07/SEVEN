@@ -7,6 +7,10 @@ from .permissions import approver
 
 
 def describe(req):
+    if req.capability.startswith("extension."):
+        from .tool_catalog import registry
+        tool = registry.get_tool(req.name)
+        return f"{tool.description} · {req.target}"
     if req.name == "set_volume":
         return f"Set system volume to {json.loads(req.target)['percent']}%? Mute stays unchanged."
     # A read with no arguments still has a real privacy impact.

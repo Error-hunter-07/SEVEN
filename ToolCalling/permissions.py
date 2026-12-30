@@ -18,6 +18,8 @@ class Level(IntEnum):
 # Each capability has a minimum level. Session bookkeeping and durable
 # memory keep their existing, separately enforced write policies.
 CAPABILITIES = {
+    "extension.read": Level.SENSITIVE, "extension.change": Level.MODIFY,
+    "extension.destructive": Level.DESTRUCTIVE,
     "scratchpad.session": Level.SAFE, "memory.recall": Level.READ,
     "memory.explicit": Level.READ, "utility.compute": Level.SAFE,
     "system.read": Level.READ, "audio.read": Level.READ,
