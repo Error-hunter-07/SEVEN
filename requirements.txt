@@ -57,4 +57,7 @@ winrt-Windows.Media ; sys_platform == 'win32'
 pypdf>=6
 python-docx>=1.2
 openpyxl>=3.1
-Pillow>=11
+Pillow>=11.2.1
+
+rapidocr-onnxruntime>=1.4
+pywinauto>=0.6.9 ; sys_platform == 'win32'

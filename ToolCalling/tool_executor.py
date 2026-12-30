@@ -165,6 +165,8 @@ def _invoke(call: dict) -> ToolResult:
         return result
     if result is None or result is False:
         return failure("OPERATION_FAILED", "Tool did not confirm completion.", retryable=True)
+    if tool.capability.startswith("extension."):
+        return ToolResult("succeeded", "Completed.", data=result)
     if tool.execution_policy:
         return ToolResult("succeeded", "Write confirmed.", record_id=str(result))
     return ToolResult("succeeded", "Completed.", data=result)

@@ -21,3 +21,7 @@ Set SEVEN_DOCUMENT_ROOT before launch to a dedicated local folder, otherwise use
 ## workflows
 
 Daily and weekly reminders repeat at fixed elapsed intervals. Missed periods coalesce. Checklists create individually completable tasks. Save routines as a JSON list, for example `[{"tool":"start_timer","arguments":{"minutes":25}}]`. Up to five allowlisted steps run through normal dispatch. A failed step stops later actions without undoing prior steps. Briefing weather needs the internet group.
+
+## vision
+
+One approval covers one capture. Only explicit screenshot tools save PNG files. Screen descriptions and error explanations require a multimodal model on local port 8081. OCR uses RapidOCR. Selection reads require Windows UI Automation support. Bring sensitive windows out of view before approving.
