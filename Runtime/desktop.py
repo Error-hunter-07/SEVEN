@@ -114,7 +114,7 @@ def serve(application, commands, events):
                             turn(service, request["text"], emit)
                 elif kind == "approval":
                     continue  # Late or replayed response.
-                elif kind in {"permissions", "reset_permissions", "revoke", "wikipedia"}:
+                elif kind in {"group", "permissions", "reset_permissions", "revoke", "wikipedia"}:
                     # Trusted app controls only. The model has no grant editor.
                     from ToolCalling.tool_catalog import registry
                     from Tools import integrations
@@ -125,7 +125,8 @@ def serve(application, commands, events):
                         grants.revoke(request["id"])
                     elif kind == "wikipedia":
                         wiki.enabled = integrations.set_online(request["enabled"])
-                    emit(kind="permissions", entries=grants.entries(), online=wiki.enabled,
+                    from Tools.extensions import configure
+                    emit(kind="permissions", groups=configure(registry, request), entries=grants.entries(), online=wiki.enabled,
                          tools=[tool.name for tool in registry.list_tools() if tool.enabled])
                 elif kind == "hello":
                     from ToolCalling.tool_catalog import registry

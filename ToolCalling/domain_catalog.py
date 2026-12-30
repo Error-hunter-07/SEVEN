@@ -7,6 +7,9 @@ from Tools import workspace, productivity as p, integrations as api
 
 
 def register(registry):
+    from Tools.extensions import install
+    install(registry)
+
     def add(module, fn, capability, description, tags, *, write=False, enabled=True, **params):
         registry.register(Tool(fn.__name__, description, params, fn,
                                (SQLiteWritePolicy() if module is p else ExternalAction()) if write else None,
