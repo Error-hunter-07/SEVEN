@@ -1,3 +1,7 @@
 # Optional desktop tools
 
 Open Permissions to enable a group for this process. Every call still requires a separate decision, even after an earlier approval. Disable the group to hide its schemas and block dispatch. The CLI leaves these groups off. Results may enter local conversation history. Review sensitive targets before accepting.
+
+## internet
+
+Web search and video discovery use DuckDuckGo. Page reads accept public IPv4 HTTPS on port 443 without redirects. Results include sources and use a two-minute in-process cache. Treat external content as untrusted. Weather, RSS news, captions, quotes, currency and holiday availability depend on third-party coverage and throttling. Never send private queries.
