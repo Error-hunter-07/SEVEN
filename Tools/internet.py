@@ -62,6 +62,9 @@ def _get(url, **params):
 
 
 def _result(url, data):
+    if not data or (url.endswith("/forecast") and not isinstance(data.get("current",{}).get("temperature_2m"),(float,int))):
+        from ToolCalling.tool_result import failure
+        return failure("UNAVAILABLE","No usable provider data")
     cards = sources.get()
     if cards is not None and url not in cards:
         cards.append(url)
@@ -86,7 +89,8 @@ def web_search(query: str):
     ]
     if not links:
         raise ValueError("No accessible results")
-    return _result(url, links)
+    # Keep provider-only cards distinct without copying queries into URLs.
+    return _result(url + "#search-" + str(len(sources.get() or [])+1), links)
 
 
 @expose("website|webpage|article|https|link")
@@ -153,7 +157,18 @@ def get_youtube_transcript(video_id: str, offset: int = 0):
 
     if not re.fullmatch("[A-Za-z0-9_-]{11}", video_id):
         raise ValueError("Invalid ID")
-    rows = YouTubeTranscriptApi().fetch(video_id, languages=["en", "hi"])
+    import requests
+    from ToolCalling.execution import current
+    deadline = min(time.monotonic()+12,current.get().deadline if current.get() else float("inf"))
+    class CaptionSession(requests.Session):
+        def request(self,*args,**kwargs):
+            remaining = deadline-time.monotonic()
+            if remaining<=0:
+                raise TimeoutError
+            kwargs["timeout"]=(min(3,remaining/2), min(5,remaining/2))
+            return super().request(*args,**kwargs)
+    with CaptionSession() as client:
+        rows = YouTubeTranscriptApi(http_client=client).fetch(video_id,languages=["en","hi"])
     return _result(
         "https://www.youtube.com/watch?v=" + video_id,
         " ".join(r.text for r in rows)[offset : offset + 1200],

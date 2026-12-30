@@ -1,7 +1,8 @@
 """Per-call timing and cooperative cancellation for handlers that opt in."""
 from contextvars import ContextVar
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, replace, field
+from contextlib import contextmanager
 from threading import Event
 from time import monotonic
 from uuid import uuid4
@@ -21,6 +22,28 @@ class Context:
             raise TimeoutError
 
 
+@dataclass
+class Turn:
+    remaining: int = 12
+    refused: set = field(default_factory=set)
+    cancelled: Event = field(default_factory=Event)
+    receipt: object = None
+    approved_targets: dict = field(default_factory=dict)
+
+
+budget = ContextVar("turn_budget", default=None)
+step_id = ContextVar("routine_step", default=None)
+
+
+@contextmanager
+def turn_scope(receipt=None):
+    token = budget.set(Turn(receipt=receipt))
+    try:
+        yield
+    finally:
+        budget.reset(token)
+
+
 current = ContextVar("tool_execution", default=None)
 
 # Process-local UI telemetry never retains arguments, messages or results.
@@ -37,7 +60,11 @@ def recent():
 
 def invoke(call, handler, turn_id, timeout):
     started = monotonic()
-    ctx = Context(str(turn_id), uuid4().hex, started + timeout, Event())
+    parent = current.get()
+    state = budget.get()
+    deadline = min(started + timeout, parent.deadline) if parent else started + timeout
+    signal = parent.cancelled if parent else (state.cancelled if state else Event())
+    ctx = Context(str(turn_id), uuid4().hex, deadline, signal)
     token = current.set(ctx)
     try:
         result = handler(call)

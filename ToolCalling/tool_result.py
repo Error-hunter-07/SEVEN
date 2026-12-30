@@ -24,6 +24,15 @@ class ToolResult:
             for key in ("message", "record_id", "error_code", "status"):
                 if payload[key]:
                     payload[key] = str(payload[key])[:72]
+            if isinstance(self.data,list):
+                for width in (128,64,32,12,0):
+                    payload["data"] = [{k:(v[:width] if isinstance(v,str) and k not in ("id","state","kind") else v)
+                                       for k,v in row.items()} if isinstance(row,dict) else row for row in self.data]
+                    if len(json.dumps(payload,default=str,ensure_ascii=False))<=2000:
+                        return json.dumps(payload,default=str,ensure_ascii=False)
+                while payload["data"] and len(json.dumps(payload,default=str,ensure_ascii=False))>2000:
+                    payload["data"].pop()
+                return json.dumps(payload,default=str,ensure_ascii=False)
             payload["data"] = str(self.data)[:1400]
             while len(json.dumps(payload, ensure_ascii=False)) > 2000 and payload["data"]:
                 payload["data"] = payload["data"][:-100]

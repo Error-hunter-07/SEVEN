@@ -12,7 +12,7 @@ def matches(query, tag):
 
 def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10, completed=()):
     # Only read dependencies may be added after successful operations.
-    follow = {"search_files":"get_file_metadata", "list_audio_devices":"switch_audio_device",
+    follow = {"search_files":"get_file_metadata",
               "web_search":"read_webpage", "search_youtube":"get_youtube_transcript","list_directory":"read_file", "create_file":"read_file",
               "set_volume":"get_volume", "create_task":"list_items",
               "create_reminder":"list_items", "start_timer":"list_items"}
@@ -21,6 +21,18 @@ def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10, 
     if len(query.split()) <= 6 and any(matches(query, w) for w in
             ("it", "again", "instead", "that", "also", "और", "फिर")):
         query += " " + previous.casefold()[:500]
+    intent = set()
+    for pattern, names in [
+        (r"\b(notes?|tasks?|reminders?|routines?|timers?)\b|नोट|याद दिलाना","list_items"),
+        (r"(delete|remove).*notes?|नोट.*हटा","delete_note"),
+        (r"close |minimi[sz]e |maximi[sz]e |focus |window|बंद करो","list_running_apps"),
+        (r"compare.*(images|photos|pictures)|तस्वीर.*तुलना","compare_images"),
+        (r"open.*(desktop|downloads|documents)|डेस्कटॉप","open_folder"),
+        (r"snooze.*reminder","snooze_reminder"),
+        (r"बंद करो","close_application"),
+    ]:
+        if re.search(pattern,query):
+            intent.add(names)
     ranked = []
     for tool in tools:
         if evaluate(tool) == "deny":
@@ -30,9 +42,11 @@ def select(query, tools, *, explicit=False, previous="", budget=8500, limit=10, 
         score = sum(1 for tag in tool.tags if matches(query, tag))
         if tool.capability.startswith("extension.") and matches(query, tool.name.replace("_", " ")):
             score += 5
+        if tool.name in intent:
+            score += 8
         if tool.name in related:
             score += 3
-        if tool.name == "calculate" and re.search(r"\d\s*[-+*/%]\s*\d", query):
+        if tool.name == "calculate" and re.search(r"\d\s*[-+*/%^]\s*\d", query):
             score += 2
         if tool.name in {"update_scratchpad_state", "get_scratchpad_state"}:
             score += 50

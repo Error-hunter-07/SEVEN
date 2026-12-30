@@ -93,7 +93,12 @@ class AgentTurnService:
                         issues.append(outcome.get("error_code") or outcome["status"])
                 return results
 
-            loop = self._run_turn(query, progress, dispatch)
+            from ToolCalling.execution import turn_scope
+            def nested_receipt(name, status):
+                if progress:
+                    progress(AgentProgress(0, "receipt", status, (name,)))
+            with turn_scope(nested_receipt):
+                loop = self._run_turn(query, progress, dispatch)
             issues.extend(f"Restricted tool: {name}" for name in denied.values())
             answer = loop.final_text
             actions = tuple((r["name"], r["status"]) for r in executions.get_tool_executions(tid))

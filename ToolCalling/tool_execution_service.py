@@ -17,10 +17,19 @@ def execute(turn_id, call, invoke, policy):
     if isinstance(policy, ExternalAction):
         import hashlib
         arguments = {"digest": hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()}
+    from .execution import step_id
+    if step_id.get() is not None:
+        arguments = {"step": step_id.get(), "arguments": arguments}
     key, previous = executions.claim_tool_execution(turn_id, call["tool"], arguments)
     if previous:
         return previous["result"] or ToolResult("unknown", "Check interrupted write before retrying.").encode()
-    result = policy.execute(key, turn_id, lambda: invoke(call), lambda outcome: _record(key, outcome))
+    def save(outcome):
+        # Keep private reads and test output out of the durable write journal.
+        from dataclasses import replace
+        if call["tool"] in {"run_routine", "run_tests"}:
+            outcome = replace(outcome, data=None)
+        _record(key, outcome)
+    result = policy.execute(key, turn_id, lambda: invoke(call), save)
     return result.encode()
 
 

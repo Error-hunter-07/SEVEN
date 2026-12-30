@@ -45,8 +45,8 @@ def start_timer(minutes: int, text: str = "Timer finished"):
     return _add("timer", text, time.time() + minutes * 60)
 
 
-def list_items(query: str = ""):
-    rows = items.search(query)
+def list_items(query: str = "", before_id: int = 0):
+    rows = items.search(query,before_id)
     return [dict(id=i,kind=k,text=t,due=_display(d),state=s) for i,k,t,d,s in rows]
 
 

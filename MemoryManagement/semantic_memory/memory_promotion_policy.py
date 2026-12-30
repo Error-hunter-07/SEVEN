@@ -7,7 +7,7 @@ _TEMPORARY = re.compile(
     r"|(?:never|do not) (?:remember|save|store)|don't (?:remember|save|store)|off the record)\b", re.I)
 _EXPLICIT = re.compile(
     r"^\s*(?:(?:please|can you|could you|will you)\s+)*"
-    r"(?:remember|memorize|memorise|keep in mind|make a note"
+    r"(?:remember|memorize|memorise|keep in mind"
     r"|(?:store|save)\s+(?:that|my preference|this fact|this memory|.*\bin (?:your )?memory))\b",
     re.I,
 )

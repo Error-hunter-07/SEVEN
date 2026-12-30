@@ -63,14 +63,34 @@ def check_permission(tool, args, turn_id):
     callback = approver.get()
     if not callback or not turn_id:
         return failure("APPROVAL_UNAVAILABLE", "No interactive approval channel. Reopen SEVEN.")
+    from .execution import budget,current
+    state = budget.get()
+    snapshot = None
+    if tool.name == "delete_note":
+        from Database.personal_items_db_client import note_body
+        try:
+            snapshot = note_body(args["item_id"])
+        except ValueError:
+            return failure("NOT_ACTIVE","No matching note")
+        args = {**args,"preview":snapshot[:96]}
+    if tool.name == "mute_microphone":
+        from Tools.media import microphone
+        try:
+            device = microphone()
+            snapshot = device.id
+            args = {**args,"endpoint":device.FriendlyName}
+        except Exception:
+            return failure("UNAVAILABLE","Default microphone unavailable")
     target = json.dumps(args, sort_keys=True, ensure_ascii=False, allow_nan=False)
     request = Approval(uuid4().hex, str(turn_id), tool.name, tool.capability,
-                       target, time.monotonic() + 60)
+                       target, min(time.monotonic()+60,current.get().deadline if current.get() else float("inf")))
     try:
         granted = callback(request)
         if time.monotonic() >= request.expires:
             raise TimeoutError
         if granted is True and evaluate(tool) == "ask":
+            if state and snapshot is not None:
+                state.approved_targets[(tool.name,args.get("item_id"))] = snapshot
             return None
         return failure("DENIED", "Permission declined. Do not retry this turn.")
     except TimeoutError:

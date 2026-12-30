@@ -28,7 +28,9 @@ def update_note(item_id: int, text: str):
 @expose("delete note|remove note", "destructive")
 def delete_note(item_id: int):
     """Delete a note by ID. Copies may remain in history."""
-    return items.delete(item_id)
+    from ToolCalling.execution import budget
+    state = budget.get()
+    return items.delete(item_id, state.approved_targets[("delete_note", item_id)] if state else None)
 
 
 @expose("recurring|daily|weekly|every", "change")
@@ -72,7 +74,7 @@ def _step(name, args):
         "type": "function",
         "function": {"name": name, "arguments": json.dumps(args)},
     }
-    return json.loads(
+    result = json.loads(
         execute_tool_calls(
             native_tool_calls=[call],
             allowed_tool_names={name},
@@ -81,14 +83,29 @@ def _step(name, args):
     )
 
 
+    from ToolCalling.execution import budget
+    state = budget.get()
+    if state and state.receipt:
+        state.receipt(name, result["status"])
+    return result
+
+
 @expose("briefing|daily overview")
 def get_daily_briefing(city: str = ""):
     """Read pending tasks and reminders. Optionally request weather separately."""
     rows = items.briefing()
-    return {
+    data = {
         "items": [(k, t, p._display(d)) for k, t, d in rows],
         "weather": _step("get_weather", {"city": city}) if city else None,
     }
+
+
+    weather = data["weather"]
+    if weather and weather["status"] != "succeeded":
+        from ToolCalling.tool_result import ToolResult
+        return ToolResult(weather["status"], "Weather unavailable", data=data,
+                          error_code=weather.get("error_code"))
+    return data
 
 
 def _steps(steps):
@@ -132,9 +149,16 @@ def run_routine(item_id: int):
         raise ValueError("Unknown routine ID")
     _title, steps = json.loads(row[0])
     results = []
-    for name, args in _steps(steps):
-        result = _step(name, args)
+    from ToolCalling.execution import current, step_id
+    for index, (name, args) in enumerate(list(_steps(steps))):
+        if current.get():
+            current.get().check()
+        token = step_id.set((item_id,index))
+        try:
+            result = _step(name, args)
+        finally:
+            step_id.reset(token)
         results.append((name, result["status"], result.get("data")))
         if result["status"] != "succeeded":
-            return ToolResult("failed", "Stopped at " + name, data=results)
+            return ToolResult(result["status"], "Stopped at " + name, data=results, error_code=result.get("error_code"), record_id=result.get("record_id"))
     return results

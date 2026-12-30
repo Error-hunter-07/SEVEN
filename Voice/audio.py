@@ -171,7 +171,7 @@ def speak(model: Synthesizer, text, stop, emit):
         if errors:
             raise errors[0]
         if not played and not stop.is_set():
-            emit("error", "No speakable text")
+            emit("skipped")
     finally:
         stop.set()
         producer.join()

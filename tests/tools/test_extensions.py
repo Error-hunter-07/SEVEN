@@ -52,6 +52,8 @@ def test_mock_weather_through_executor(groups, monkeypatch):
 
     def provider(url, **kw):
         calls.append(url)
+        if url.endswith("/forecast"):
+            return json.dumps({"current":{"temperature_2m":21}})
         return json.dumps({"results": [{"latitude": 1, "longitude": 2}]})
 
     monkeypatch.setattr(internet, "_get", provider)

@@ -22,6 +22,8 @@ def _run(args, timeout=8):
         encoding="utf8",
         errors="replace",
     )
+    if result.returncode == 1 and 'grep' in args:
+        return []
     if result.returncode:
         raise ValueError("Command failed with exit code " + str(result.returncode))
     return (result.stdout + (result.stderr if "logs" in args else ""))[:1400]

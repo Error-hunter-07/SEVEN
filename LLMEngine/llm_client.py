@@ -38,7 +38,7 @@ def request_completion(
         "max_tokens":  MAX_RESPONSE_TOKENS,
     }
     if use_tools:
-        available_tools = registry.list_tools()
+        available_tools = [t for t in registry.list_tools() if t.enabled and t.name in (allowed_tool_names or ())]
         if allowed_tool_names is not None:
             available_tools = [tool for tool in available_tools if tool.name in allowed_tool_names]
         payload["tools"] = [

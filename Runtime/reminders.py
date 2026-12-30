@@ -9,10 +9,11 @@ from Tools.desktop import show_notification
 
 
 def deliver(notify=show_notification):
-    for item_id, body in items.due(time.time()):
-        # Claim before notifying. Never repeat a potentially delivered toast.
-        if not items.transition(item_id, "active", "unknown"):
+    for candidate in items.due(time.time()):
+        claimed = items.claim(candidate, time.time())
+        if not claimed:
             continue
+        item_id, body = claimed
         try:
             status = "submitted" if notify(body).status == "succeeded" else "failed"
         except Exception:

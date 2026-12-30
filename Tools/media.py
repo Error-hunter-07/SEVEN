@@ -19,7 +19,16 @@ async def _control(action, seconds=0):
         return [info.artist, info.title, session.source_app_user_model_id]
     if action == "seek":
         timeline = session.get_timeline_properties()
-        pos = max(0, timeline.position.total_seconds() + seconds)
+        from datetime import datetime, timezone
+        playback = session.get_playback_info()
+        pos = timeline.position.total_seconds()
+        if playback.playback_status.name == "PLAYING":
+            age = (datetime.now(timezone.utc)-timeline.last_updated_time).total_seconds()
+            pos += max(0,age)*(playback.playback_rate or 1.0)
+        pos = max(timeline.min_seek_time.total_seconds(), pos+seconds)
+        end = timeline.max_seek_time.total_seconds() or timeline.end_time.total_seconds()
+        if end>0:
+            pos = min(end,pos)
         ok = await session.try_change_playback_position_async(int(pos * 10000000))
     else:
         ok = await getattr(session, "try_" + action + "_async")()
@@ -89,13 +98,22 @@ def switch_audio_device(device_id: str):
     return names[device_id]
 
 
+def microphone():
+    audio = _audio()
+    return audio.CreateDevice(audio.GetMicrophone())
+
+
 @expose("mute|unmute|microphone|mic", "change")
 def mute_microphone(muted: bool = True):
-    """Change system microphone mute state for all applications."""
-    audio = _audio()
-    mic = audio.CreateDevice(audio.GetMicrophone()).EndpointVolume
+    """Change mute on the default multimedia input only."""
+    from ToolCalling.execution import budget
+    device = microphone()
+    state = budget.get()
+    if state and state.approved_targets[("mute_microphone",None)] != device.id:
+        raise ValueError("Default microphone changed")
+    mic = device.EndpointVolume
     mic.SetMute(int(muted), None)
-    return {"muted": bool(mic.GetMute())}
+    return {"endpoint":device.FriendlyName,"muted": bool(mic.GetMute())}
 
 
 @expose("app volume|spotify|volume", "change")

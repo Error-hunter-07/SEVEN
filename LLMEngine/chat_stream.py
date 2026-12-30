@@ -28,7 +28,12 @@ def visible_prefix(text):
 def collect(response, publish):
     """Reassemble llama.cpp SSE into the normal response shape under the request lock."""
     if "application/json" in response.headers.get("Content-Type", ""):
-        return response.json()
+        data = response.json()
+        for choice in data.get("choices", []):
+            message = choice.get("message", {})
+            if isinstance(message.get("content"),str):
+                message["content"] = _HIDDEN.sub("",message["content"])
+        return data
 
     content = ""
     calls = {}

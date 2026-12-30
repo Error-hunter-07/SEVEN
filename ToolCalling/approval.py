@@ -117,4 +117,36 @@ class Grants:
 def cli_prompt(req, reusable):
     choices = "once/session/always" if reusable else "once"
     print(f"Allow {req.name} {ascii(describe(req))}? Expires in 60 seconds.")
-    return input(f"Type {choices} to allow, Enter to deny: ").strip()
+    import sys
+    print(f"Type {choices} to allow, Enter to deny: ",end="",flush=True)
+    if sys.platform=="win32":
+        import msvcrt
+        if not sys.stdin.isatty():
+            return "disconnected"
+        chars=[]
+        while time.monotonic()<req.expires:
+            if not msvcrt.kbhit():
+                time.sleep(0.04)
+                continue
+            key=msvcrt.getwch()
+            if key in ("\r","\n"):
+                print()
+                return "".join(chars).strip()
+            if key in ("\x03","\x1a"):
+                return "disconnected"
+            if key=="\b" and chars:
+                chars.pop()
+                print("\b \b",end="",flush=True)
+            elif key.isprintable():
+                chars.append(key)
+                print(key,end="",flush=True)
+        print()
+        return "timeout"
+    import select
+    if not select.select([sys.stdin],[],[],max(0,req.expires-time.monotonic()))[0]:
+        if sys.stdin.isatty():
+            import termios
+            termios.tcflush(sys.stdin,termios.TCIFLUSH)
+        return "timeout"
+    line=sys.stdin.readline()
+    return line.strip() if line else "disconnected"
