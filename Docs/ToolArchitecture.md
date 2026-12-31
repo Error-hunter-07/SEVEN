@@ -17,7 +17,7 @@ Native call IDs are treated as opaque identifiers. Tool results are returned in 
 ## Execution
 
 1. The agent checks iteration, call-count and repeated-call limits.
-2. The executor checks the registered tool name, allowed planning phase and arguments.
+2. The executor checks the registered tool name, current turn allowlist and arguments.
 3. The catalog selects the callable and any persistent execution policy.
 4. Persistent writes claim a journal record for the turn and normalized arguments. A repeated confirmed write can reuse its result. An uncertain write requires reconciliation.
 5. The result is appended to the agent context. Execution progress is recorded separately from the scratchpad plan.

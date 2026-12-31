@@ -34,10 +34,23 @@ class Commands:
     def prompt(self, req, reusable):
         from ToolCalling.approval import describe
         log.info("Prompting for %s", req.name)
-        self.emit(kind="approval", id=req.id, tool=req.name, target=describe(req), reusable=reusable)
+        self.emit(kind="approval", id=req.id, tool=req.name, target=describe(req), reusable=reusable, risk=req.capability)
         try:
             decision = self._wait(req)
             log.info("Approval %s: %s", req.name, decision)
+            if decision == "once" and req.name in {
+                "capture_screen","capture_window","extract_screen_text","analyze_screen","describe_error"
+            }:
+                import sys
+                if sys.platform=="win32":
+                    import win32gui
+                    # The client removes its floating popup after a decision.
+                    # Fail closed if Windows still reports it as visible.
+                    until=min(req.expires,time.monotonic()+2)
+                    while win32gui.FindWindow(None,"SEVEN · Permission required"):
+                        if time.monotonic()>=until:
+                            return "timeout"
+                        time.sleep(0.03)
             return decision
         finally:
             self.emit(kind="approval_closed", id=req.id)
@@ -60,7 +73,7 @@ class Commands:
             if response.get("kind") == "approval":
                 if response.get("id") == req.id:
                     choice = response.get("decision")
-                    return choice if choice in ("once", "session", "always") else "deny"
+                    return choice if choice in ("once", "session", "always", "block_site") else "deny"
             elif len(self.pending) < 64:
                 self.pending.append(line)
             else:

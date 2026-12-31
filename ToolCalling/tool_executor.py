@@ -16,6 +16,8 @@ All tool results are truncated to 2000 chars to prevent prompt overflow.
 """
 
 import json
+import subprocess
+import requests
 from .permissions import check_permission
 from . import execution
 from .argument_validator import normalize
@@ -35,6 +37,9 @@ def execute_tool_calls(
 ) -> dict:
     """Returns {tool_call_id: result_string} for native calls, so callers
     can feed real tool output back to the model instead of a placeholder."""
+    if execution.budget.get() is None:
+        with execution.turn_scope(turn_id=turn_id):
+            return execute_tool_calls(text, native_tool_calls, allowed_tool_names, turn_id)
     results = {}
     tag_calls = parse_tool_calls(text) if text else []
     # CHANGED: Local models sometimes emit the same call in both formats.
@@ -54,13 +59,30 @@ def execute_tool_calls(
                 args = normalize(tool, args)
                 call = dict(call, arguments=args)
             key = (call.get("tool"), json.dumps(args, sort_keys=True, allow_nan=False))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OSError, OverflowError):
             return failure("INVALID_ARGUMENTS", "Invalid tool arguments.").encode()
         if key not in seen:
             tool = registry.get_tool(call.get("tool"))
             # Both wire formats reach this gate before any journal or handler.
+            state = execution.budget.get()
+            parent = execution.current.get()
+            if state.cancelled.is_set():
+                return failure("CANCELLED","Turn cancelled").encode()
+            if parent:
+                parent.check()
+            if key in state.refused:
+                return failure("DENIED", "Already declined this turn.").encode()
+            if state.stopped or (state.remaining <= 0 and not state.extend("Tool call limit")):
+                return failure("LIMIT", "Turn call limit reached.").encode()
+            state.remaining -= 1
             refusal = check_permission(tool, args, turn_id) if tool else None
+            if state.cancelled.is_set():
+                return failure("CANCELLED","Turn cancelled").encode()
+            if parent:
+                parent.check()
             if refusal:
+                if refusal.error_code in ("DENIED", "APPROVAL_TIMEOUT"):
+                    state.refused.add(key)
                 execution.record(tool.name, refusal.error_code.lower())
                 seen[key] = refusal.encode()
                 return seen[key]
@@ -97,7 +119,7 @@ def execute_tool_calls(
             "tool": name,
             "arguments": args,
             "call_id": call_id,
-            "invalid_arguments": args is None,
+            "invalid_arguments": not isinstance(args,dict),
         })
 
     ids = [c["call_id"] for c in api_calls]
@@ -151,10 +173,10 @@ def _invoke(call: dict) -> ToolResult:
         if context:
             context.check()
         result = tool.func(**normalized_args)
-    except (InterruptedError, TimeoutError) as exc:
+    except (InterruptedError, TimeoutError, subprocess.TimeoutExpired, requests.Timeout) as exc:
         if tool.execution_policy:
-            return ToolResult("unknown", "Check operation before retrying.")
-        return failure("TIMEOUT" if isinstance(exc, TimeoutError) else "CANCELLED", "Tool stopped.")
+            return ToolResult("unknown", "Completion uncertain. Verify before retrying.", error_code="TIMEOUT" if not isinstance(exc, InterruptedError) else "CANCELLED")
+        return failure("CANCELLED" if isinstance(exc, InterruptedError) else "TIMEOUT", "Tool stopped.")
     except (TypeError, ValueError) as exc:
         return failure("INVALID_ARGUMENTS", f"Tool failed: {exc}")
     except Exception:
@@ -165,6 +187,8 @@ def _invoke(call: dict) -> ToolResult:
         return result
     if result is None or result is False:
         return failure("OPERATION_FAILED", "Tool did not confirm completion.", retryable=True)
+    if tool.capability.startswith("extension."):
+        return ToolResult("succeeded", "Completed.", data=result)
     if tool.execution_policy:
         return ToolResult("succeeded", "Write confirmed.", record_id=str(result))
     return ToolResult("succeeded", "Completed.", data=result)

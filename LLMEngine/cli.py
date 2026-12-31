@@ -10,12 +10,12 @@ log = get_logger(__name__)
 def _show_agent_progress(event) -> None:
     """Show concise task status without printing private model reasoning."""
     if event.status == "planning":
-        print(f"\n[Agent] Planning task (maximum {MAX_TOOL_ITERATIONS_PER_TASK} iterations).", flush=True)
+        print(f"\n[Agent] Planning task (initial limit of {MAX_TOOL_ITERATIONS_PER_TASK} rounds).", flush=True)
     elif event.status == "executing":
         tools = ", ".join(event.tool_names) or "planned step"
-        print(f"[Agent] Iteration {event.iteration}/{MAX_TOOL_ITERATIONS_PER_TASK}: {tools}", flush=True)
+        print(f"[Agent] Iteration {event.iteration}: {tools}", flush=True)
     elif event.status == "reviewing":
-        print(f"[Agent] Iteration {event.iteration}/{MAX_TOOL_ITERATIONS_PER_TASK}: checking tool results", flush=True)
+        print(f"[Agent] Iteration {event.iteration}: checking tool results", flush=True)
     elif event.status == "complete":
         print(f"[Agent] Task finished after {event.iteration} tool iteration(s).", flush=True)
     elif event.status in ("partial", "failed", "cancelled"):

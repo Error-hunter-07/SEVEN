@@ -45,21 +45,24 @@ def test_explicit_memory_requires_confirmation():
     result = service.ask_result("Remember that I like apples.")
     assert result.status == "partial"
     assert "I saved it" not in result.text
-    assert complete.call_count == 2
+    assert complete.call_count == 4
+    assert not complete.call_args.kwargs["use_tools"]
     # Explicit writes stay eligible without exposing the full catalog.
-    assert "store_semantic_memory" in complete.call_args.kwargs["allowed_tool_names"]
+    assert "store_semantic_memory" in complete.call_args_list[2].kwargs["allowed_tool_names"]
 
 
 
-def test_retry_clears_only_same_planning_denial():
+def test_execution_reports_unrelated_denial():
     def read(key):
-        return {"id": key, "function": {"name": "get_scratchpad_state", "arguments": {}}}
+        return {"id": key, "function": {"name": "calculate", "arguments": {"expression":"2+2"}}}
     for extra, expected in [([], "completed"), ([{"id": "other", "function": {
             "name": "search_semantic_memory", "arguments": {"query": "another request"}}}], "partial")]:
         complete = Mock(side_effect=[
-            {"native_calls": [read("planning")] + extra},
+            {"text": '{"goal":"calculate"}'},
+            {"text": '{"capabilities":["calculate"]}'},
+            {"native_calls": [read("first")] + extra},
             {"native_calls": [read("retry")]},
-            {"text": "Done"},
+            {"text": "DONE"}, {"text": "Done"},
         ])
         service = agent.AgentTurnService(uuid.uuid4().hex, complete)
-        assert service.ask_result("check").status == expected
+        assert service.ask_result("calculate 2+2").status == expected

@@ -57,6 +57,10 @@ class ChromaClient(VectorDBClient):
 
         log.info("'%s' ready — %d memories", collection_name, self._collection.count())
 
+    def embed_texts(self, texts):
+        """Reuse the local CPU encoder without reading or writing memories."""
+        return self._embedding_fn(input=texts)
+
     # --------------- CRUD Operations ----------------------------------#
 
     def add(self, id: str, text: str, metadata: dict[str, Any]) -> bool:

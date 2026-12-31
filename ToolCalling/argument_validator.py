@@ -45,6 +45,8 @@ def normalize(tool, args):
     for key in ("k", "limit"):
         if key in values and not 1 <= values[key] <= 10:
             raise ValueError("Invalid result limit")
+    if "before_id" in values and not 0 <= values["before_id"] < 2**63:
+        raise ValueError("Invalid pagination cursor")
     if values.get("within_days") is not None and values["within_days"] < 1:
         raise ValueError("Invalid date range")
     mode = values.get("mode")

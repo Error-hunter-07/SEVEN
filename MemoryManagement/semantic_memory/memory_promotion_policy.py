@@ -7,7 +7,7 @@ _TEMPORARY = re.compile(
     r"|(?:never|do not) (?:remember|save|store)|don't (?:remember|save|store)|off the record)\b", re.I)
 _EXPLICIT = re.compile(
     r"^\s*(?:(?:please|can you|could you|will you)\s+)*"
-    r"(?:remember|memorize|memorise|keep in mind|make a note"
+    r"(?:remember|memorize|memorise|keep in mind"
     r"|(?:store|save)\s+(?:that|my preference|this fact|this memory|.*\bin (?:your )?memory))\b",
     re.I,
 )
@@ -18,7 +18,12 @@ def is_temporary_instruction(text):
 
 
 def is_explicit_request(query):
-    return bool(_EXPLICIT.match(query)) and not is_temporary_instruction(query)
+    if is_temporary_instruction(query):
+        return False
+    if not re.search(r"(?i)\b(?:make|create|write) (?:a )?note\b",query):
+        return bool(_EXPLICIT.match(query))
+    clauses = re.split(r"(?i)\s+(?:and|also)\s+(?:also\s+)?",query)
+    return any(_EXPLICIT.match(clause) and not is_temporary_instruction(clause) for clause in clauses)
 
 
 def is_eligible_for_promotion(text, source, scope="user"):

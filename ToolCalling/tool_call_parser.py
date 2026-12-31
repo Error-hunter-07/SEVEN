@@ -51,18 +51,16 @@ def parse_tool_calls(text):
             # best-effort parse of malformed tool syntax risks calling
             # the wrong tool with the wrong arguments. Logging it so the
             # failure is visible instead of a silent no-op.
-            log.warning(
-                "Malformed tool-call payload detected and dropped "
-                "(not valid JSON): %r",
-                payload[:200],
-            )
+            log.warning("Malformed tool-call payload dropped")
             continue
         if not isinstance(parsed, dict):
             continue
         if not isinstance(parsed.get("tool"), str):
             continue
-        if "arguments" not in parsed or parsed["arguments"] is None:
+        if "arguments" not in parsed:
             parsed["arguments"] = {}
+        if not isinstance(parsed["arguments"],dict):
+            parsed["invalid_arguments"]=True
         tool_calls.append(parsed)
 
     return tool_calls

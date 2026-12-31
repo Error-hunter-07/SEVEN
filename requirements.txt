@@ -38,6 +38,30 @@ pydantic>=2.7,<3
 # Offline system metrics and IANA zone data on Windows.
 psutil>=6,<8
 tzdata>=2024.1
-pycaw>=20240210 ; sys_platform == "win32"
+pycaw>=20260927 ; sys_platform == "win32"
 windows-toasts>=1.2 ; sys_platform == "win32"
 pyperclip>=1.9 ; sys_platform == "win32"
+
+beautifulsoup4>=4.12
+defusedxml>=0.7
+youtube-transcript-api>=1.2,<2
+urllib3>=2
+
+pywin32>=306 ; sys_platform == 'win32'
+screen-brightness-control>=0.24 ; sys_platform == 'win32'
+
+winrt-Windows.Media.Control ; sys_platform == 'win32'
+winrt-Windows.Foundation ; sys_platform == 'win32'
+winrt-Windows.Media ; sys_platform == 'win32'
+
+pypdf>=6
+python-docx>=1.2
+openpyxl>=3.1
+Pillow>=11.2.1
+
+winrt-Windows.Media.Ocr ; sys_platform == 'win32'
+winrt-Windows.Graphics.Imaging ; sys_platform == 'win32'
+winrt-Windows.Storage.Streams ; sys_platform == 'win32'
+winrt-Windows.Globalization ; sys_platform == 'win32'
+winrt-Windows.Foundation.Collections ; sys_platform == 'win32'
+pywinauto>=0.6.9 ; sys_platform == 'win32'

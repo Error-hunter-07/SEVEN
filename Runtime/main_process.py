@@ -14,6 +14,8 @@ user is waiting directly on this one, unlike the background role — see
 Runtime/background_process.py).
 """
 
+import os
+
 from GlobalHelpers.config import settings
 from GlobalHelpers.logger import get_logger
 from Runtime.process_manager import ProcessManager
@@ -21,10 +23,8 @@ from Runtime.process_manager import ProcessManager
 log = get_logger(__name__)
 
 PORT = 8081
-CTX_SIZE = 32768
-# Keep the model layers on the GPU together. A partial CPU/GPU split at 20
-# layers triggers a llama.cpp CUDA scheduler assertion with this model.
-GPU_LAYERS = 999
+CTX_SIZE = int(os.getenv("SEVEN_MAIN_CONTEXT", "32768"))
+GPU_LAYERS = int(os.getenv("SEVEN_MAIN_GPU_LAYERS", "999"))
 
 
 def get_or_create() -> ProcessManager:

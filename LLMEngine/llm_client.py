@@ -17,6 +17,7 @@ def request_completion(
     allowed_tool_names: set[str] | frozenset[str] | None = None,
     memory_context: str = "",
     current_index: int = 0,
+    response_schema: dict | None = None,
 ) -> dict:
     """
     Returns a dict with:
@@ -37,10 +38,12 @@ def request_completion(
         "temperature": 0.7,
         "max_tokens":  MAX_RESPONSE_TOKENS,
     }
+    if response_schema is not None:
+        payload.update(temperature=0, max_tokens=192,
+                       response_format={"type": "json_schema", "json_schema": {
+                           "name": "task", "strict": True, "schema": response_schema}})
     if use_tools:
-        available_tools = registry.list_tools()
-        if allowed_tool_names is not None:
-            available_tools = [tool for tool in available_tools if tool.name in allowed_tool_names]
+        available_tools = [t for t in registry.list_tools() if t.enabled and t.name in (allowed_tool_names or ())]
         payload["tools"] = [
             {
                 "type": "function",
@@ -56,7 +59,7 @@ def request_completion(
     # Recalculate for every agent iteration using its actual tool schemas.
     payload["messages"] = prepare_request(
         request_messages, payload.get("tools"), memory_context, current_index,
-        response_tokens=MAX_RESPONSE_TOKENS,
+        response_tokens=payload["max_tokens"],
     )
     # Only foreground agent requests opt into the desktop preview.
     from .chat_stream import preview

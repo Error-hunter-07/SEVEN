@@ -26,6 +26,9 @@ class LlamaCppClient:
             choice = data["choices"][0]
             message = choice["message"]
             content = message.get("content") or ""
+            from .chat_stream import _HIDDEN
+            if isinstance(content,str):
+                content = _HIDDEN.sub("", content)
             calls = message.get("tool_calls") or []
             if not isinstance(content, str) or not isinstance(calls, list):
                 raise ValueError("Invalid completion fields")

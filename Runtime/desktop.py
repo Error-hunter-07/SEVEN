@@ -57,16 +57,21 @@ def turn(service, text, emit):
     def progress(event):
         if event.status == "receipt":
             actions.append((event.tool_names[0], event.action))
-        elif event.status in {"retrieving", "planning", "generating", "executing", "reviewing"}:
+        elif event.status in {"retrieving", "planning", "generating", "executing", "reviewing",
+                              "understanding", "capabilities", "discovering"}:
             emit(kind="progress", stage=event.status, tools=event.tool_names)
 
     # Scope provisional text to this turn, including exceptional exits.
     from LLMEngine.chat_stream import preview
+    from Tools.internet import sources
+    cards = []
+    card_token = sources.set(cards)
     token = preview.set(lambda value: emit(kind="preview", text=value))
     try:
         result = service.ask_result(text, progress_callback=progress)
     finally:
         preview.reset(token)
+        sources.reset(card_token)
     memories = []
     if ("store_semantic_memory", "succeeded") in result.actions:
         try:
@@ -83,7 +88,7 @@ def turn(service, text, emit):
             and tuple(result.warnings) == ("Restricted tool: store_semantic_memory",)):
         text = text.removeprefix("Unconfirmed actions: Restricted tool: store_semantic_memory\n")
     emit(kind="reply", text=text, status=result.status,
-         actions=actions, memories=memories, warnings=result.warnings,
+         actions=actions, memories=memories, sources=cards, warnings=result.warnings,
          persistence=result.persistence_status, turn=result.turn_id)
 
 
@@ -114,18 +119,22 @@ def serve(application, commands, events):
                             turn(service, request["text"], emit)
                 elif kind == "approval":
                     continue  # Late or replayed response.
-                elif kind in {"permissions", "reset_permissions", "revoke", "wikipedia"}:
+                elif kind in {"unblock_site", "disable_extensions", "group", "permissions", "reset_permissions", "revoke", "wikipedia"}:
                     # Trusted app controls only. The model has no grant editor.
                     from ToolCalling.tool_catalog import registry
                     from Tools import integrations
                     wiki = registry.get_tool("search_wikipedia")
                     if kind == "reset_permissions":
                         grants.reset()
+                    elif kind == "unblock_site":
+                        grants.blocked_sites.discard(request["id"])
                     elif kind == "revoke":
                         grants.revoke(request["id"])
                     elif kind == "wikipedia":
                         wiki.enabled = integrations.set_online(request["enabled"])
-                    emit(kind="permissions", entries=grants.entries(), online=wiki.enabled,
+                    from Tools.extensions import configure
+                    emit(kind="permissions", blocked=sorted(grants.blocked_sites),
+                         groups=configure(registry, request), entries=grants.entries(), online=wiki.enabled,
                          tools=[tool.name for tool in registry.list_tools() if tool.enabled])
                 elif kind == "hello":
                     from ToolCalling.tool_catalog import registry

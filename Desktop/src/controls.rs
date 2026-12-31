@@ -54,6 +54,9 @@ pub fn progress(event: &Value, start: Instant, window: &Window, animate: bool) -
     let search = tools.first().and_then(Value::as_str) == Some("search_semantic_memory");
     let label = match stage {
         "retrieving" => "Preparing memory context".into(),
+        "understanding" => "Understanding your request".into(),
+        "capabilities" => "Identifying what’s needed".into(),
+        "discovering" => "Finding relevant tools".into(),
         "executing" if search => "Searching semantic memory".into(),
         "executing" => format!(
             "Executing {} {}",

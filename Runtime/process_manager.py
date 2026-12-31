@@ -16,6 +16,7 @@ Key design decisions:
     max_tokens on hidden reasoning.
 """
 
+import os
 import subprocess
 import sys
 import time
@@ -78,10 +79,10 @@ class ProcessManager:
         gpu_layers: int = 999,
         port: int = 8081,
         threads: Optional[int] = None,
+        device: Optional[str] = None,
         **kwargs,
     ):
         # **kwargs absorbs role-specific arguments that callers may pass
-        # (e.g. device= from background_process.py) without requiring
         # every role's launch config to be threaded through this generic
         # class. Unknown kwargs are intentionally ignored here — each
         # role's process.py is responsible for using them in its own
@@ -100,6 +101,7 @@ class ProcessManager:
         self.gpu_layers = gpu_layers
         self.port = port
         self.threads = threads
+        self.device = device
 
         self.process: Optional[subprocess.Popen] = None
         self.log_file: Optional[TextIO] = None
@@ -135,7 +137,7 @@ class ProcessManager:
 
             "--cache-reuse", "256",
 
-            "--ctx-checkpoints", "64",
+            "--ctx-checkpoints", os.getenv("LLAMA_ARG_CTX_CHECKPOINTS", "64"),
 
             "--parallel", "1", # changed to one to preserve KV cache VRAM
 
@@ -179,6 +181,13 @@ class ProcessManager:
         # via -ngl 999, so llama.cpp's default thread count is fine for
         # it) — see Runtime/background_process.py for why this role
         # deliberately doesn't grab every CPU thread on the machine.
+        # Keep the main model's mixed KV precision off the CPU background server.
+        if self.role == "main":
+            for side in ("K", "V"):
+                if dtype := os.getenv(f"SEVEN_MAIN_CACHE_TYPE_{side}"):
+                    command += [f"--cache-type-{side.lower()}", dtype]
+        if self.device is not None:
+            command += ["--device", self.device]
         if self.threads is not None:
             command += ["--threads", str(self.threads)]
 

@@ -7,13 +7,22 @@ from contextvars import ContextVar
 preview = ContextVar("chat_preview", default=None)
 
 # Suppress inline reasoning even on servers that don't separate reasoning_content.
-_HIDDEN = re.compile(r"<(think|thinking|reasoning)>.*?(?:</\1>|$)", re.I | re.S)
-_CONTROL = ("<tool_call", "<|tool_call", "<think", "<reasoning")
+_HIDDEN = re.compile(r"<(think|thinking|reasoning|analysis)>.*?(?:</\1>|$)", re.I | re.S)
+_CONTROL = ("<tool_call", "<|tool_call", "<think", "<reasoning", "<analysis>")
+_PRIVATE_HEADERS = ("analysis:", "reasoning:", "internal reasoning:", "system prompt:")
 
 
-def visible_prefix(text):
+def visible_prefix(text, *, finished=False):
     text = _HIDDEN.sub("", text)
     lower = text.lower()
+    # Buffer split headings too. For a labelled analysis block, expose only
+    # the answer following an explicit final-answer heading.
+    heading = lower.lstrip(" \t\r\n*#")
+    if any(heading.startswith(label) for label in _PRIVATE_HEADERS):
+        answer = re.search(r"(?im)^\s*[*# ]*final(?: answer)?:[* ]*", text)
+        return visible_prefix(text[answer.end():], finished=finished) if answer else ""
+    if not finished and any(label.startswith(heading) for label in _PRIVATE_HEADERS):
+        return ""
     for marker in _CONTROL[:2]:
         if marker in lower:
             return text[:lower.index(marker)]
@@ -28,7 +37,12 @@ def visible_prefix(text):
 def collect(response, publish):
     """Reassemble llama.cpp SSE into the normal response shape under the request lock."""
     if "application/json" in response.headers.get("Content-Type", ""):
-        return response.json()
+        data = response.json()
+        for choice in data.get("choices", []):
+            message = choice.get("message", {})
+            if isinstance(message.get("content"),str):
+                message["content"] = _HIDDEN.sub("",message["content"])
+        return data
 
     content = ""
     calls = {}

@@ -47,7 +47,7 @@ def test_loop_plans_before_tools_then_inspects_results():
     ]
 
 
-def test_loop_never_exceeds_five_iterations_and_final_call_has_no_tools():
+def test_loop_stops_at_default_round_limit_and_final_call_has_no_tools():
     tool_iterations = 0
     final_call = []
 

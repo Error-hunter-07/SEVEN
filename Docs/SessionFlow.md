@@ -14,7 +14,7 @@ The CLI owns the interactive session. Each request enters `AgentTurnService.ask`
 
 ![Agent execution and prompt assembly](AgentExecutionAndPromptAssembly.png)
 
-The first model decision is restricted to planning tools. Up to five tool iterations are allowed, with additional call and repetition limits. Retrieved evidence is separately labeled in the model request. A tools-disabled synthesis can report progress when the iteration limit is reached. Interrupted persistent actions can be inspected through `/resume` or `/resume <turn_id>`.
+The first model decision is restricted to planning tools. Each turn starts with 20 tool rounds and 20 calls including nested steps. Extending either limit requires one-time consent. The repetition guard remains separate. Retrieved evidence is separately labeled in the model request. A tools-disabled synthesis can report progress when the iteration limit is reached. Interrupted persistent actions can be inspected through `/resume` or `/resume <turn_id>`.
 
 ## Background jobs
 

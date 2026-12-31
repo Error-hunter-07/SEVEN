@@ -2,9 +2,8 @@
 
 This module owns decide -> execute -> inspect orchestration. The chat client
 supplies model/tool callbacks, while history, scratchpad, logging, and CLI
-presentation remain owned by their existing layers. At most five tool
-batches execute per task; the final text-only call after the fifth batch can
-summarize results but cannot request more tools.
+presentation remain owned by their existing layers. The executor counts nested calls and the
+loop bounds planning rounds. Both share the same interactive extension.
 """
 
 import json
@@ -16,7 +15,9 @@ from typing import Callable, Protocol
 from ToolCalling.tool_call_parser import parse_tool_calls
 from LLMEngine.response_parser import strip_tool_call_tags
 
-MAX_TOOL_ITERATIONS_PER_TASK = 5
+from ToolCalling.execution import TURN_LIMIT, budget
+
+MAX_TOOL_ITERATIONS_PER_TASK = TURN_LIMIT
 PLANNING_TOOL_NAMES = frozenset({"update_scratchpad_state"})
 
 
@@ -59,6 +60,7 @@ def run_agent_loop(
     explicit_memory: bool = False,
     task_tools: frozenset[str] | None = None,
     reselect=None,
+    synthesize=None,
 ) -> AgentLoopResult:
     """Run a task until the model stops requesting tools or the cap is hit.
 
@@ -77,7 +79,10 @@ def run_agent_loop(
     executed_tool_names: list[str] = []
     # Count calls across batches so repeated requests cannot consume unbounded work.
     calls_seen = Counter()
-    total_calls = 0
+    last_lookup = None
+    state = budget.get()
+    iteration = 0
+    initial_limit = max_iterations
 
     def notify(event: AgentProgress) -> None:
         if on_progress is None:
@@ -89,13 +94,15 @@ def run_agent_loop(
             # must never abort a user's task or prevent tool results saving.
             pass
 
-    notify(AgentProgress(0, "planning", "Planning task"))
+    if synthesize is None:
+        notify(AgentProgress(0, "planning", "Planning task"))
 
-    for iteration in range(1, max_iterations + 1):
+    while iteration < max_iterations:
+        iteration += 1
         # The first decision is a planning-only phase: the model can write a
         # structured scratchpad plan but cannot execute task tools yet.
-        planning_phase = iteration == 1
-        save_phase = explicit_memory and iteration == 2
+        planning_phase = synthesize is None and iteration == 1
+        save_phase = explicit_memory and iteration == (2 if synthesize is None else 1)
         # Freeze the selection across schema generation and actual dispatch.
         allowed = PLANNING_TOOL_NAMES if planning_phase else task_tools
         if save_phase:
@@ -130,6 +137,9 @@ def run_agent_loop(
             if "<tool_call" in text or "<|tool_call" in text:
                 text = "The response was truncated. No further tool actions were executed."
         if not native_calls and not tag_calls:
+            if synthesize is not None:
+                return synthesize(tool_iterations, executed_tool_names,
+                                  "truncated" if response.get("finish_reason") == "length" else "")
             routed = task_tools and task_tools - {"get_scratchpad_state", "update_scratchpad_state"}
             if (planning_phase and (explicit_memory or routed) and max_iterations > 1 and text.strip()
                     and response.get("finish_reason") != "length"):
@@ -151,15 +161,20 @@ def run_agent_loop(
             )
 
         signatures = [signature(c) for c in native_calls + tag_calls]
-        if total_calls + len(signatures) > 12 or any(n > 2 for n in (calls_seen + Counter(signatures)).values()):
-            # Stop before dispatching a repeated or over-budget batch.
-            message = "I stopped because the tool execution budget was reached. Some work may remain."
+        # A second identical cached lookup adds no evidence. Restrict this to
+        # consecutive, successful single reads so approved writes are untouched.
+        if synthesize is not None and signatures == [last_lookup]:
+            return synthesize(tool_iterations, executed_tool_names)
+        if any(n > 2 for n in (calls_seen + Counter(signatures)).values()):
+            if synthesize is not None:
+                return synthesize(tool_iterations, executed_tool_names, "repeated tool request")
+            # Repetition is independent of the user-controlled call budget.
+            message = "I stopped because the same tool request kept repeating. Some work may remain."
             history_messages.append({"role": "assistant", "content": message})
-            notify(AgentProgress(iteration, "iteration_limit", "Tool budget reached"))
+            notify(AgentProgress(iteration, "iteration_limit", "Repeated tool request"))
             return AgentLoopResult(message, history_messages, tool_iterations, True,
                                    executed_tool_names, "partial")
         calls_seen.update(signatures)
-        total_calls += len(signatures)
         tool_iterations = iteration
         tool_names = [
             str(call.get("function", {}).get("name", "unknown tool"))
@@ -219,9 +234,9 @@ def run_agent_loop(
             "content": (
                 f"Iteration {iteration}/{max_iterations} results are above. "
                 "A failed tool did not confirm success. Never report that action as complete. "
-                "Compare them with the scratchpad plan, update progress only "
-                "when supported by evidence, then either answer if the goal is "
-                "met or choose the next planned action."
+                + ("Compare them with the scratchpad plan. " if synthesize is None else "")
+                + "Choose another necessary action or stop if the goal is met. "
+                "Do not repeat completed actions."
             ),
         })
 
@@ -240,6 +255,11 @@ def run_agent_loop(
             if status == "succeeded" and allowed and name in allowed:
                 completed.add(name)
         result_summaries = tuple(summaries)
+        last_lookup = (
+            signatures[0] if len(signatures) == 1 and completed.intersection(
+                {"get_weather", "web_search", "search_youtube", "get_news", "read_webpage"}
+            ) else None
+        )
         # Only trusted operation names can unlock a related read. The
         # selector still applies the budget and authorization remains separate.
         if reselect and not planning_phase and completed and expansions < 2:
@@ -250,13 +270,21 @@ def run_agent_loop(
             tuple(tool_names), result_summaries,
         ))
 
-        if iteration == max_iterations:
+        if state and initial_limit == TURN_LIMIT:
+            max_iterations = initial_limit + state.extensions * TURN_LIMIT
+            if not state.stopped and (iteration == max_iterations or state.remaining == 0):
+                if state.extend("Tool call limit" if not state.remaining else "Tool round limit"):
+                    max_iterations += TURN_LIMIT
+
+        if iteration == max_iterations or (state and state.stopped):
+            if synthesize is not None:
+                return synthesize(tool_iterations, executed_tool_names, "tool budget ended")
             # This final request only synthesizes the evidence. Tools are
             # disabled so the configured task limit cannot be exceeded.
             final_request = working_messages + [{
                 "role": "user",
                 "content": (
-                    f"The task has reached its limit of {max_iterations} tool iterations. "
+                    "The user-authorized tool budget ended. "
                     "Do not request or simulate more tools. Give a concise status based "
                     "only on the recorded results, separating verified completed work "
                     "from anything unresolved."
@@ -269,7 +297,7 @@ def run_agent_loop(
                 final_text = ""
             if not final_text:
                 final_text = (
-                    f"I reached the limit of {max_iterations} tool iterations. "
+                    "The authorized tool budget ended. "
                     "The recorded tool results are available, but I couldn't verify "
                     "that the full task is complete."
                 )

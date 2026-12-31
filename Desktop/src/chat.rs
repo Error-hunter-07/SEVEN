@@ -272,7 +272,7 @@ impl Chat {
         cx.notify();
     }
     fn action(&self, label: &'static str, request: Value, cx: &Context<Self>) -> impl IntoElement {
-        let id = SharedString::from(format!("{label}{}", request["id"]));
+        let id = SharedString::from(format!("{label}{}{}", request["id"], request["group"]));
         chip(id, label).when(!self.busy && !self.pending && !self.offline, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 if this.send.try_send(request.clone()).is_ok() {
@@ -287,7 +287,13 @@ impl Chat {
         let mut body = div()
             .id("panel-body")
             .overflow_y_scroll()
-            .max_h(px(if self.companion.floating { 196. } else { 235. }))
+            .max_h(px(if self.companion.floating {
+                196.
+            } else if self.panel == "Permissions" {
+                345.
+            } else {
+                235.
+            }))
             .flex()
             .flex_col()
             .gap_2()

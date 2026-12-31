@@ -7,6 +7,9 @@ from Tools import workspace, productivity as p, integrations as api
 
 
 def register(registry):
+    from Tools.extensions import install
+    install(registry)
+
     def add(module, fn, capability, description, tags, *, write=False, enabled=True, **params):
         registry.register(Tool(fn.__name__, description, params, fn,
                                (SQLiteWritePolicy() if module is p else ExternalAction()) if write else None,
@@ -26,7 +29,7 @@ def register(registry):
     add(p, p.complete_task, "personal.write", "Complete an active task.", "complete|done|completed",
         write=True, item_id="Verified task ID")
     add(p, p.list_items, "personal.read", "Search newest ten notes, tasks, reminders and timers.",
-        "tasks|notes|timers|reminders|complete|cancel|todo|to-do|नोट|कार्य", query="Optional substring")
+        "tasks|notes|timers|reminders|complete|cancel|todo|to-do|नोट|कार्य", query="Optional substring", before_id="Use smallest previous ID for older results, zero for newest")
     add(p, p.start_timer, "personal.write", "Show a Windows toast after a delay.",
         "timer|minutes|remind|मिनट", enabled=sys.platform=="win32", write=True, minutes="Whole minutes", text="Notification")
     add(p, p.create_reminder, "personal.write", "Schedule a one-time Windows notification.",

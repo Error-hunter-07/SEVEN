@@ -1,6 +1,6 @@
 # Adding a SEVEN tool
 
-Read this alongside [permissions](ToolPermissions.md), [routing](ToolOrchestration.md), [execution](ToolExecution.md) and the [domain guide](ToolDomains.md). The Windows build registers 39 tools. One requires explicit network opt-in. Use the original 10 memory tools as compatibility references.
+Read this alongside [permissions](ToolPermissions.md), [routing](ToolOrchestration.md), [execution](ToolExecution.md) and the [domain guide](ToolDomains.md). The [optional tool catalog](ToolExtensions.md) covers 75 extensions in addition to 39 base registrations. Wikipedia has a separate opt-in. Use the original 10 memory tools as compatibility references.
 
 ## Trace one turn
 

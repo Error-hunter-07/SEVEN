@@ -94,6 +94,67 @@ impl Chat {
                 "Loading permissions…"
             });
         }
+        let groups = items_of(&self.grants["groups"]);
+        let active = groups.iter().filter(|g| g["enabled"] == true).count();
+        body = body.child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+            "{active} of {} groups on · Ask every time",
+            groups.len()
+        )));
+        if active > 0 {
+            body = body.child(self.action(
+                "Turn off all groups",
+                json!({"kind":"disable_extensions"}),
+                cx,
+            ));
+        }
+        for group in groups {
+            let name = field(group, "name");
+            let enabled = group["enabled"] == true;
+            let summary = match name {
+                "documents" => "Search, read, organize and archive files",
+                "internet" => "Search, news, forecasts and prices",
+                "development" => "Source, Git, Docker and test runs",
+                "vision" => "Screenshots, selected text and local OCR",
+                "workflows" => "Checklists, repeat reminders and routines",
+                "media" => "Playback, speakers and microphone",
+                _ => "Windows, display and power controls",
+            };
+            body = body.child(
+                div()
+                    .flex_shrink_0()
+                    .rounded_lg()
+                    .p_2()
+                    .bg(rgb(if enabled { 0x30312f } else { 0x1c1e22 }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_color(rgb(if enabled { ACCENT } else { 0xe6e7eb }))
+                                    .child(format!("{}  ·  {}", human(name), group["count"])),
+                            )
+                            .child(self.action(
+                                if enabled { "Turn off" } else { "Enable" },
+                                json!({"kind":"group","group":name,"enabled":!enabled}),
+                                cx,
+                            )),
+                    )
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(summary)),
+            );
+        }
+        for host in items_of(&self.grants["blocked"]) {
+            body = body.child(
+                div()
+                    .flex_shrink_0()
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(0x352729))
+                    .child(format!("Blocked · {}", host.as_str().unwrap_or_default()))
+                    .child(self.action("Unblock", json!({"kind":"unblock_site","id":host}), cx)),
+            );
+        }
         let online = self.grants["online"] == true;
         body = body
             .child(
