@@ -48,12 +48,11 @@ def _fetch(url, bucket):
             timeout=6,
             preload_content=False,
         )
-        if (
-            r.status != 200
-            or r.headers.get("Content-Encoding", "identity") != "identity"
-        ):
-            raise ValueError("Source unavailable or redirected")
         try:
+            if r.status != 200:
+                raise ValueError(f"Provider returned HTTP {r.status}")
+            if r.headers.get("Content-Encoding", "identity") != "identity":
+                raise ValueError("Unsupported response encoding")
             return r.read(1000000, decode_content=False)
         finally:
             r.close()
@@ -117,19 +116,37 @@ def _missing():
 def web_search(query: str):
     """Send query to DuckDuckGo for public web results."""
     from bs4 import BeautifulSoup
+    from ToolCalling.tool_result import failure
 
-    url = "https://html.duckduckgo.com/html/"
-    soup = BeautifulSoup(_get(url, q=query), "html.parser")
+    for url in ("https://lite.duckduckgo.com/lite/", "https://html.duckduckgo.com/html/"):
+        try:
+            soup = BeautifulSoup(_get(url, q=query), "html.parser")
+        except (ValueError, OSError, urllib3.exceptions.HTTPError):
+            continue
+        links = _search_links(soup)
+        if links:
+            return _result(url, links, provider=True, result_link=links[0]["url"])
+        if soup.select_one(".no-results, .no-results__message"):
+            return failure("NO_RESULTS", "Search returned no accessible results.")
+    return failure("UNAVAILABLE", "DuckDuckGo returned no usable search page. Try later.", retryable=True)
+
+
+def _search_links(soup):
     from urllib.parse import parse_qs
 
     links = []
-    for anchor in soup.select("a.result__a[href]"):
+    for anchor in soup.select("a.result__a[href], a.result-link[href]"):
+        if anchor.find_parent(class_=["result-sponsored", "result--ad"]):
+            continue
         href = anchor["href"]
         link = parse_qs(urlsplit(href).query).get("uddg", [href])[0]
         if not link.startswith("https://") or not link.isprintable() or len(link) > 400:
             continue
         container = anchor.find_parent(class_="result")
         snippet = container.select_one(".result__snippet") if container else None
+        row = anchor.find_parent("tr")
+        if row and (following := row.find_next_sibling("tr")):
+            snippet = following.select_one(".result-snippet") or snippet
         links.append(
             {
                 "title": anchor.get_text(" ", strip=True)[:140],
@@ -139,11 +156,7 @@ def web_search(query: str):
         )
         if len(links) == 4:
             break
-    if not links:
-        from ToolCalling.tool_result import failure
-
-        return failure("NO_RESULTS", "Search returned no accessible results.")
-    return _result(url, links, provider=True, result_link=links[0]["url"])
+    return links
 
 
 @expose("website|webpage|article|https|link")
