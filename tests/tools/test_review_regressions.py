@@ -523,12 +523,20 @@ def test_interrupted_repeat_preserves_next_due_after_reopen():
         ("Snooze my reminder", {"snooze_reminder", "list_items"}),
         ("List my routines", {"list_items"}),
         ("Compare these two images", {"compare_images"}),
-        ("Open my Desktop", {"open_folder"}),
         ("मेरा नोट हटाओ", {"delete_note", "list_items"}),
     ],
 )
 def test_natural_selection(text, expected):
     assert expected <= select(text, registry.list_tools())
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_desktop_folder_selection_respects_availability(monkeypatch, enabled):
+    # The Windows-only handler is never invoked. Exercise both catalog states
+    # on every runner, independent of the host platform.
+    monkeypatch.setattr(registry.get_tool("open_folder"), "enabled", enabled)
+    selected = select("Open my Desktop", registry.list_tools())
+    assert ("open_folder" in selected) is enabled
 
 
 def test_stalled_caption_does_not_block_subsequent_work():
