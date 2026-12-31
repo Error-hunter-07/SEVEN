@@ -60,6 +60,7 @@ def run_agent_loop(
     explicit_memory: bool = False,
     task_tools: frozenset[str] | None = None,
     reselect=None,
+    synthesize=None,
 ) -> AgentLoopResult:
     """Run a task until the model stops requesting tools or the cap is hit.
 
@@ -78,6 +79,7 @@ def run_agent_loop(
     executed_tool_names: list[str] = []
     # Count calls across batches so repeated requests cannot consume unbounded work.
     calls_seen = Counter()
+    last_lookup = None
     state = budget.get()
     iteration = 0
     initial_limit = max_iterations
@@ -92,14 +94,15 @@ def run_agent_loop(
             # must never abort a user's task or prevent tool results saving.
             pass
 
-    notify(AgentProgress(0, "planning", "Planning task"))
+    if synthesize is None:
+        notify(AgentProgress(0, "planning", "Planning task"))
 
     while iteration < max_iterations:
         iteration += 1
         # The first decision is a planning-only phase: the model can write a
         # structured scratchpad plan but cannot execute task tools yet.
-        planning_phase = iteration == 1
-        save_phase = explicit_memory and iteration == 2
+        planning_phase = synthesize is None and iteration == 1
+        save_phase = explicit_memory and iteration == (2 if synthesize is None else 1)
         # Freeze the selection across schema generation and actual dispatch.
         allowed = PLANNING_TOOL_NAMES if planning_phase else task_tools
         if save_phase:
@@ -134,6 +137,9 @@ def run_agent_loop(
             if "<tool_call" in text or "<|tool_call" in text:
                 text = "The response was truncated. No further tool actions were executed."
         if not native_calls and not tag_calls:
+            if synthesize is not None:
+                return synthesize(tool_iterations, executed_tool_names,
+                                  "truncated" if response.get("finish_reason") == "length" else "")
             routed = task_tools and task_tools - {"get_scratchpad_state", "update_scratchpad_state"}
             if (planning_phase and (explicit_memory or routed) and max_iterations > 1 and text.strip()
                     and response.get("finish_reason") != "length"):
@@ -155,7 +161,13 @@ def run_agent_loop(
             )
 
         signatures = [signature(c) for c in native_calls + tag_calls]
+        # A second identical cached lookup adds no evidence. Restrict this to
+        # consecutive, successful single reads so approved writes are untouched.
+        if synthesize is not None and signatures == [last_lookup]:
+            return synthesize(tool_iterations, executed_tool_names)
         if any(n > 2 for n in (calls_seen + Counter(signatures)).values()):
+            if synthesize is not None:
+                return synthesize(tool_iterations, executed_tool_names, "repeated tool request")
             # Repetition is independent of the user-controlled call budget.
             message = "I stopped because the same tool request kept repeating. Some work may remain."
             history_messages.append({"role": "assistant", "content": message})
@@ -222,9 +234,9 @@ def run_agent_loop(
             "content": (
                 f"Iteration {iteration}/{max_iterations} results are above. "
                 "A failed tool did not confirm success. Never report that action as complete. "
-                "Compare them with the scratchpad plan, update progress only "
-                "when supported by evidence, then either answer if the goal is "
-                "met or choose the next planned action."
+                + ("Compare them with the scratchpad plan. " if synthesize is None else "")
+                + "Choose another necessary action or stop if the goal is met. "
+                "Do not repeat completed actions."
             ),
         })
 
@@ -243,6 +255,11 @@ def run_agent_loop(
             if status == "succeeded" and allowed and name in allowed:
                 completed.add(name)
         result_summaries = tuple(summaries)
+        last_lookup = (
+            signatures[0] if len(signatures) == 1 and completed.intersection(
+                {"get_weather", "web_search", "search_youtube", "get_news", "read_webpage"}
+            ) else None
+        )
         # Only trusted operation names can unlock a related read. The
         # selector still applies the budget and authorization remains separate.
         if reselect and not planning_phase and completed and expansions < 2:
@@ -260,6 +277,8 @@ def run_agent_loop(
                     max_iterations += TURN_LIMIT
 
         if iteration == max_iterations or (state and state.stopped):
+            if synthesize is not None:
+                return synthesize(tool_iterations, executed_tool_names, "tool budget ended")
             # This final request only synthesizes the evidence. Tools are
             # disabled so the configured task limit cannot be exceeded.
             final_request = working_messages + [{

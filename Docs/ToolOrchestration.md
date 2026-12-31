@@ -1,15 +1,23 @@
-# Tool selection
+# Tool selection and answer generation
 
-The first agent iteration retains the scratchpad planning gate. For a matched task the loop continues to a task iteration even when the planner emits only text. The same frozen allowlist goes to model schemas and both executor paths. Selection does not grant permission.
+SEVEN runs a staged pipeline for interactive chat. The desktop receives progress events and final-answer previews. The executor remains responsible for permissions, argument validation, task budgets and durable write receipts.
 
-The selector ranks exact tool names and bilingual keyword phrases, with a numeric expression rule and short follow-up context from the last user message. It considers at most 20 ranked candidates, 10 schemas and an estimated 8,500 JSON bytes. The existing model context check is authoritative. Explicit saves are prioritized. Unmatched queries retain the two scratchpad state operations.
+## Stages
 
-Test routing by comparing expected name sets against select(). Add tags and tests with each tool. Avoid deriving authority or routing instructions from untrusted tool output.
+1. **Understand** — A private, tool-free completion resolves the request and the previous user message into a short objective.
+2. **Identify capabilities** — A second private completion returns up to four short English search phrases. An empty list indicates ordinary conversation. Malformed decisions fall back to retrieving against the original request.
+3. **Discover** — Local search combines cosine similarity over tool metadata with BM25 using reciprocal rank fusion. Exact identifiers, deterministic intent rules, explicitly requested saves and relevant follow-up reads retain their existing boosts. Retrieval does not require another generative model call.
+4. **Execute** — The model receives only selected schemas. The same frozen set gates dispatch. Successful operations may promote predefined related reads twice per turn. External content never becomes a discovery query. Consecutive identical successful lookups for selected cached Internet tools go to synthesis without another dispatch. Tool calls still share the existing 20-call allowance and extension control.
+5. **Answer** — A separate request without tools gets conversation context, the original request and structured current-turn receipts. Planning JSON and execution drafts are excluded. Only the writer may stream. The saved conversational output contains the final answer. Write receipts remain in the execution journal.
 
-## Initial verification
+Exact volume, Wikipedia, current Epic giveaway and headline commands restrict discovery to their known operation and use deterministic arguments. Disabled commands, replays and explicit command failures can return direct status without a writer. For ordinary conversation an empty capability list skips execution unless a deterministic match survives or an explicit memory save is required.
 
-After a verified task operation, the selector can rerank up to twice per turn using only successful operation names. For example, list_directory makes read_file relevant. Only predefined read dependencies receive a boost. Every follow-up still requires independent permission. The agent never ranks using file or clipboard text.
+## Retrieval boundaries
 
-The 26-tool Windows catalog selected 3.5 schemas on average over six queries (greeting, battery plus time, past conversation, CPU and RAM, unit conversion, arithmetic). Over 300 local calls, selection averaged 0.30 ms. All 12 required-name fixtures in tests/tools/test_routing_cases.py passed. This small fixture set measures routing, not general model accuracy. Live checks with an isolated scratchpad verified calculate(714 * 93) and Tokyo time using the real handlers.
+[Discovery](../ToolCalling/discovery.py) embeds enabled, policy-eligible names, descriptions and tags through the existing CPU encoder. A two-entry in-memory cache is keyed by the encoder and catalog documents. It does not write tool vectors into memory collections. Query vectors and rankings remain local to the turn. If the encoder is unavailable, BM25 and deterministic selection continue.
 
-The first planning request receives an ephemeral list of future candidates. This avoids guessing names before task schemas are available. Model previews are suppressed for a planning answer that will be discarded. Follow-ups use the prior user message and exclude tagged tool-result context.
+The [selector](../ToolCalling/selector.py) considers up to 20 ranked candidates, exposes at most 10 schemas and budgets 8,500 estimated JSON bytes. The final request budgeter checks actual context size. The staged path excludes scratchpad planning tools. The standalone agent loop retains a planning-only mode for callers without a synthesis callback.
+
+## Verification
+
+Run `python -m pytest tests/agent/test_task_pipeline.py` for private-stage isolation, semantic retrieval, fallbacks, permissions, repeated reads and streaming checks. Use synthetic receipts to test routing independently from network availability. Evaluate representative English, Hindi and Hinglish requests when changing the encoder or ranking thresholds.

@@ -66,7 +66,11 @@ def test_actual_volume_turn(monkeypatch, tmp_path, decision):
     monkeypatch.setattr(desktop, "endpoint", lambda: SimpleNamespace(
         SetMasterVolumeLevelScalar=lambda value, _: written.append(value),
         GetMasterVolumeLevelScalar=lambda: written[-1]))
-    service = agent.AgentTurnService(uuid4().hex, complete=Mock(side_effect=AssertionError))
+    service = agent.AgentTurnService(uuid4().hex, complete=Mock(side_effect=[
+        {"text": '{"goal":"set volume"}'},
+        {"text": '{"capabilities":["set volume"]}'},
+        {"text": "Volume set to 50%."},
+    ]))
     source = Queue()
     source.put(json.dumps({"kind":"chat", "text":"set system volume to 50%"}))
     messages = []
@@ -96,7 +100,7 @@ def test_actual_volume_turn(monkeypatch, tmp_path, decision):
     assert written == ([.5] if decision == "once" else [])
     expected = {"timeout":"expired", "deny":"declined", "once":"50%"}
     assert expected[decision] in messages[-1]["text"]
-    assert service.complete.call_count == 0
+    assert service.complete.call_count == (3 if decision == "once" else 2)
 
 
 def test_live_news_does_not_loop_through_scratchpad(monkeypatch):

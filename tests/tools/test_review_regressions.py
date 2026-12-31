@@ -203,10 +203,11 @@ def test_repeated_refusal_is_terminal_for_that_turn():
     token = approver.set(lambda request: seen.append(request.name) or False)
     try:
         responses = [
-            {"text": "planning"},
+            {"text": '{"goal":"list tasks"}'},
+            {"text": '{"capabilities":["list items"]}'},
             {"native_calls": [call("list_items")]},
             {"native_calls": [call("list_items")]},
-            {"text": "no results"},
+            {"text": "DONE"}, {"text": "no results"},
         ]
         agent.AgentTurnService(
             uuid4().hex, complete=Mock(side_effect=responses)
@@ -218,9 +219,10 @@ def test_repeated_refusal_is_terminal_for_that_turn():
 
 def test_make_a_note_is_not_a_semantic_save():
     responses = [
-        {"text": "planning"},
+        {"text": '{"goal":"save note"}'},
+        {"text": '{"capabilities":["create note"]}'},
         {"native_calls": [call("create_note", text="Buy milk")]},
-        {"text": "Note created."},
+        {"text": "DONE"}, {"text": "Note created."},
     ]
     token = approver.set(lambda request: request.name == "create_note")
     try:
@@ -342,7 +344,8 @@ def test_nested_steps_count_toward_extension():
         for i in range(4)
     ]
     responses = [
-        {"text": "planning"},
+        {"text": '{"goal":"run routine"}'},
+        {"text": '{"capabilities":["run routine"]}'},
         {
             "native_calls": [
                 call("run_routine", item_id=int(r.record_id)) for r in routines
@@ -643,7 +646,11 @@ def test_news_session_no_repeat_approval(monkeypatch, scenario):
     monkeypatch.setattr(internet, "_get", feed)
     prompt = Mock(return_value=scenario != "deny")
     token = approver.set(prompt)
-    model = Mock(side_effect=AssertionError("No planning needed"))
+    model = Mock(side_effect=[
+        {"text": '{"goal":"latest news"}'},
+        {"text": '{"capabilities":["read news"]}'},
+        {"text": "Headline 0, Headline 1, Headline 2"},
+    ])
     service = agent.AgentTurnService(uuid4().hex, complete=model)
     events = []
     try:
@@ -655,7 +662,8 @@ def test_news_session_no_repeat_approval(monkeypatch, scenario):
     finally:
         approver.reset(token)
     first, second = [e for e in events if e["kind"] == "reply"]
-    model.assert_not_called()
+    assert model.call_count == (3 if scenario == "success" else 2)
+    assert all(not c.kwargs["use_tools"] for c in model.call_args_list)
     prompt.assert_called_once()
     assert not second["sources"]
     if scenario == "deny":
@@ -755,5 +763,5 @@ def test_current_game_uses_approved_web_evidence(monkeypatch, enabled, consent):
         assert result.status == "completed"
     else:
         fake.assert_not_called()
-        model.assert_not_called()
+        assert model.call_count == (2 if enabled else 0)
         assert ("declined" if enabled else "Permissions") in result.text

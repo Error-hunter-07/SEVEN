@@ -23,7 +23,8 @@ def current_store_offer(query):
 
 
 def select(
-    query, tools, *, explicit=False, previous="", budget=8500, limit=10, completed=()
+    query, tools, *, explicit=False, previous="", budget=8500, limit=10, completed=(),
+    discovery=None,
 ):
     # Only read dependencies may be added after successful operations.
     follow = {
@@ -59,13 +60,15 @@ def select(
     ]:
         if re.search(pattern, query):
             intent.add(names)
+    planning_tools = {"update_scratchpad_state", "get_scratchpad_state"}
+    eligible = [t for t in tools if evaluate(t) != "deny"
+                and (explicit or t.capability != "memory.explicit")
+                and not (discovery and t.name in planning_tools)]
+    scores = discovery.rank(eligible) if discovery else {}
     ranked = []
-    for tool in tools:
-        if evaluate(tool) == "deny":
-            continue
-        if tool.capability == "memory.explicit" and not explicit:
-            continue
+    for tool in eligible:
         score = sum(1 for tag in tool.tags if matches(query, tag))
+        score += scores.get(tool.name, 0)
         if tool.capability.startswith("extension.") and matches(
             query, tool.name.replace("_", " ")
         ):
@@ -76,7 +79,7 @@ def select(
             score += 3
         if tool.name == "calculate" and re.search(r"\d\s*[-+*/%^]\s*\d", query):
             score += 2
-        if tool.name in {"update_scratchpad_state", "get_scratchpad_state"}:
+        if tool.name in planning_tools:
             score += 50
         if tool.name == "store_semantic_memory" and explicit:
             score += 100

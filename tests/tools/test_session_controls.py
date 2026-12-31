@@ -60,6 +60,7 @@ def test_permissions_and_wikipedia(monkeypatch, tmp_path):
     def dispatch(**kwargs):
         return execute_tool_calls(turn_id=uuid4().hex, **kwargs)
 
+    service.complete = Mock(return_value={"text": "Saturn is a Planet."})
     with grants.bind(lambda *_: "deny"):
         assert service._run_turn(query, None, dispatch).status == "partial"
     get.assert_not_called()

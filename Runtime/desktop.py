@@ -57,7 +57,8 @@ def turn(service, text, emit):
     def progress(event):
         if event.status == "receipt":
             actions.append((event.tool_names[0], event.action))
-        elif event.status in {"retrieving", "planning", "generating", "executing", "reviewing"}:
+        elif event.status in {"retrieving", "planning", "generating", "executing", "reviewing",
+                              "understanding", "capabilities", "discovering"}:
             emit(kind="progress", stage=event.status, tools=event.tool_names)
 
     # Scope provisional text to this turn, including exceptional exits.
