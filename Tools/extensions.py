@@ -15,6 +15,8 @@ GROUPS = [
     "media",
     "windows",
     "internet",
+    # Rendering has a separate opt-in from ordinary HTTP reads.
+    "browser",
 ]
 
 
@@ -55,7 +57,7 @@ def install(registry):
                     capability="extension." + effect,
                     timeout_seconds=120
                     if group in ("vision", "workflows", "development")
-                    else 15,
+                    else 20 if group == "browser" else 15,
                     validate=validate,
                     enabled=False,
                     tags=tuple(tags),
@@ -167,6 +169,11 @@ def validate(name, args):
             raise ValueError("Malformed steps") from e
     if name == "get_weather" and not args["city"].strip():
         raise ValueError("City required")
+    if name == "browse_page":
+        # Syntax only here. DNS and Chromium must wait for the permission gate.
+        from .browser_worker import validate_url
+
+        validate_url(args["url"])
     if name == "read_webpage":
         u = urlsplit(args["url"])
         if (

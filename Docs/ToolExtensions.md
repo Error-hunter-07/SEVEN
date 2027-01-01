@@ -2,6 +2,10 @@
 
 Open Permissions to enable a group for this process. Every call still requires a separate decision, even after an earlier approval. Disable the group to hide its schemas and block dispatch. The CLI leaves these groups off. Results may enter local conversation history. Review sensitive targets before accepting.
 
+## Browser
+
+Enable Browser separately to use [browse_page](BrowserTools.md) for public JavaScript pages. Each approved address gets an isolated Chromium context. The browser and static reader share exact-host blocks.
+
 ## Internet
 
 For questions about today's free Epic Games Store offer, SEVEN asks permission for a dated public search. The local model receives search snippets as untrusted evidence with tool calling disabled. An inaccessible search or ambiguous dates can leave the current giveaway unverified.
