@@ -142,3 +142,49 @@ def test_cancellation_stops_worker(monkeypatch):
         stop.assert_called_once_with(process)
     finally:
         execution.current.reset(token)
+
+
+def test_deadline_reaps_only_worker(monkeypatch):
+    # Simulate a stalled driver without waiting for a real timeout.
+    clock = iter([10, 11, 29])
+    monkeypatch.setattr(browser, "time", Mock(monotonic=lambda: next(clock)))
+    process = Mock(pid=321)
+    process.poll.return_value = None
+    process.communicate.side_effect = browser.subprocess.TimeoutExpired("worker", .2)
+    child = Mock()
+    root = Mock()
+    root.children.return_value = [child]
+    monkeypatch.setattr(browser.subprocess, "Popen", Mock(return_value=process))
+    monkeypatch.setattr(browser.psutil, "Process", Mock(return_value=root))
+    assert browser.browse_page(URL).error_code == "TIMEOUT"
+    browser.psutil.Process.assert_called_once_with(321)
+    child.kill.assert_called_once()
+    process.kill.assert_called_once()
+    process.wait.assert_called_once()
+
+
+def test_large_receipt_keeps_complete_destination(gate):
+    _, run = gate
+    destination = URL + "?id=" + "a" * 160
+    run.return_value = {"data": {"title": "Test", "text": '"' * 1000,
+                                  "links": [destination] * 4}}
+    receipt = call()
+    assert len(json.dumps(receipt)) <= 2000
+    assert receipt["data"]["untrusted_external_data"]["links"] == [destination]
+
+
+def test_response_limits_and_redirects(monkeypatch):
+    # A redirect is never followed. Strict mode refuses to run a cut-off script.
+    pool = Mock()
+    response = pool.urlopen.return_value
+    response.headers = {}
+    monkeypatch.setattr(public_http.urllib3, "HTTPSConnectionPool", Mock(return_value=pool))
+    pool.__enter__ = Mock(return_value=pool)
+    pool.__exit__ = Mock(return_value=False)
+    for status in (302, 200):
+        response.status = status
+        response.read.return_value = b"oversized"
+        with pytest.raises(ValueError):
+            public_http.get(URL, "example.org", "1.1.1.1", limit=8, strict=True)
+        assert pool.urlopen.call_args.kwargs["redirect"] is False
+    assert response.close.call_count == 2
