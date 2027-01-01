@@ -2,6 +2,8 @@
 
 ![Tool call flow](ToolCallFlow.png)
 
+The optional [Chromium reader](BrowserTools.md) uses the same discovery and execution gates as other tools.
+
 ## Protocols
 
 The agent accepts native structured tool calls and standalone text envelopes. The text parser requires matching opening and closing tags and valid JSON. A tool-call example embedded in prose or a Markdown fence is not dispatched.
