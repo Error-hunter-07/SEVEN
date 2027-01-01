@@ -1,10 +1,8 @@
 """HTTPS only. Resolve once and pin the connection to a public IP."""
 
-import ipaddress
 import json
 import math
 import re
-import socket
 import time
 from concurrent.futures import Future
 from contextvars import ContextVar
@@ -21,41 +19,11 @@ sources = ContextVar("source_cards", default=None)
 
 @lru_cache(maxsize=12)
 def _fetch(url, bucket):
-    u = urlsplit(url)
-    if not u.hostname or not url.startswith("https://") or not url.isprintable():
-        raise ValueError("Invalid HTTPS URL")
-    if u.scheme != "https" or u.port not in (443, None) or u.username is not None:
-        raise ValueError("Public HTTPS required")
-    host = u.hostname.encode("idna").decode()
-    if not re.fullmatch(r"[a-zA-Z0-9.-]+", host):
-        raise ValueError("Invalid host")
-    ip = ipaddress.ip_address(socket.getaddrinfo(host, 443, socket.AF_INET)[0][4][0])
-    if not ip.is_global or ip.is_multicast:
-        raise ValueError("Public hosts only")
-    with urllib3.HTTPSConnectionPool(
-        str(ip), server_hostname=host, assert_hostname=host, cert_reqs="CERT_REQUIRED"
-    ) as pool:
-        r = pool.urlopen(
-            "GET",
-            (u.path or "/") + ("?" + u.query if u.query else ""),
-            headers={
-                "Host": host,
-                "User-Agent": "SEVEN/1.0",
-                "Accept-Encoding": "identity",
-            },
-            redirect=False,
-            retries=False,
-            timeout=6,
-            preload_content=False,
-        )
-        try:
-            if r.status != 200:
-                raise ValueError(f"Provider returned HTTP {r.status}")
-            if r.headers.get("Content-Encoding", "identity") != "identity":
-                raise ValueError("Unsupported response encoding")
-            return r.read(1000000, decode_content=False)
-        finally:
-            r.close()
+    # Static and rendered reads share transport, but only static reads cache bytes.
+    from . import public_http
+
+    host = public_http.public_host(url)
+    return public_http.get(url, host, public_http.resolve(host))[0]
 
 
 def _get(url, **params):

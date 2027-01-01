@@ -113,6 +113,8 @@ impl Chat {
             let summary = match name {
                 "documents" => "Search, read, organize and archive files",
                 "internet" => "Search, news, forecasts and prices",
+                // Browser rendering has its own per-session permission switch.
+                "browser" => "Read public JavaScript pages in Chromium",
                 "development" => "Source, Git, Docker and test runs",
                 "vision" => "Screenshots, selected text and local OCR",
                 "workflows" => "Checklists, repeat reminders and routines",

@@ -1,0 +1,2 @@
+# Optional browser worker. Install its matching headless shell separately.
+playwright==1.66.1

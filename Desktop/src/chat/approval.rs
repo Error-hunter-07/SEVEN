@@ -27,7 +27,10 @@ impl Chat {
             ("session", "This session"),
             ("always", "Always"),
         ] {
-            if action == "block_site" && field(&self.progress, "tool") != "read_webpage" {
+            // Both public page readers share the backend's exact-host block.
+            if action == "block_site"
+                && !matches!(field(&self.progress, "tool"), "read_webpage" | "browse_page")
+            {
                 continue;
             }
             if matches!(action, "session" | "always") && self.progress["reusable"] != true {
