@@ -81,7 +81,8 @@ class Grants:
             if key in self.session or key in saved:
                 return True
         site = None
-        if req.name == "read_webpage":
+        # Switching between static and rendered reads must not bypass a site block.
+        if req.name in {"read_webpage", "browse_page"}:
             from urllib.parse import urlsplit
             site = urlsplit(json.loads(req.target)["url"]).hostname
             if not site:

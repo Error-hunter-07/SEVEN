@@ -29,7 +29,9 @@ def groups(monkeypatch):
 
 
 def test_every_extension_is_opt_in_and_reachable(groups):
-    assert len(groups) == 7
+    # Chromium is opt-in independently of ordinary Internet access.
+    assert len(groups) == 8
+    assert any(g["name"] == "browser" and g["tools"] == ["browse_page"] for g in groups)
     for group in groups:
         assert group["count"] and not group["enabled"]
         extensions.configure(

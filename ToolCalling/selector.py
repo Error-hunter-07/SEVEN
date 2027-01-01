@@ -39,6 +39,10 @@ def select(
         "start_timer": "list_items",
     }
     related = {follow[name] for name in completed if name in follow}
+    # A successful lookup can expose a rendered read. Selection still checks
+    # the separate Browser switch and the executor prompts for the exact URL.
+    if {"web_search", "read_webpage"}.intersection(completed):
+        related.add("browse_page")
     query = " ".join(query.casefold().split())
     if len(query.split()) <= 6 and any(
         matches(query, w)
