@@ -33,7 +33,7 @@ The scratchpad and conversation history hold runtime state. SQLite stores workin
 
 ![Memory classification](Docs/MemoryClassification.png)
 
-The [memory guide](Docs/MemoryArchitecture.md) describes storage boundaries and lifecycle. The [session guide](Docs/SessionFlow.md) covers startup, recovery and shutdown. The [tool guide](Docs/ToolArchitecture.md) covers execution and results.
+The [memory guide](Docs/MemoryArchitecture.md) describes storage boundaries and lifecycle. The [session guide](Docs/SessionFlow.md) covers startup, recovery and shutdown. The [tool guide](Docs/ToolArchitecture.md) covers execution and results. See [optional Chromium setup](Docs/BrowserTools.md) for JavaScript-rendered pages.
 
 ---
 

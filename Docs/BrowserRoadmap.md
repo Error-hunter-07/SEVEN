@@ -20,6 +20,10 @@ Let SEVEN read public pages that need JavaScript and discover useful links. Use 
 - Bound elapsed time, bytes, requests and output. Cancel outstanding work when the turn stops. Missing dependencies must produce an actionable result without downloading software at startup.
 - Keep the renderer off the GPU where practical. Browser use must not change inference configuration.
 
+## Delivery record
+
+Phases 1 through 4 are implemented. The [reader guide](BrowserTools.md) documents runtime boundaries and verification. The Windows workflow exercises the headless shell with a synthetic page. Interactive control remains deferred.
+
 ## Later work
 
 Consider scoped navigation sessions, accessibility-based actions and form previews separately. Each needs a user-visible target, revocation, expiry, and a new permission review before any state-changing action is enabled. Authenticated browsing and persistent profiles are outside this milestone.

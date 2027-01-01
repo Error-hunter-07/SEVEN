@@ -39,10 +39,12 @@ class PageBudget:
         if self.requests == 0:
             url = self.url
         self.requests += 1
-        body, headers = public_http.get(
-            url, self.host, self.ip, limit=min(self.remaining, 1_500_000), strict=True
-        )
-        self.remaining -= len(body)
+        # Reserve capacity before I/O. A partial or oversized response must
+        # not leave the entire byte budget available to the next request.
+        allowance = min(self.remaining, 1_500_000)
+        self.remaining -= allowance
+        body, headers = public_http.get(url, self.host, self.ip, limit=allowance, strict=True)
+        self.remaining += allowance - len(body)
         content_type = headers.get("Content-Type", "")
         if ("attachment" in headers.get("Content-Disposition", "").lower()
                 or (kind == "document" and content_type.split(";")[0].strip().lower() != "text/html")):

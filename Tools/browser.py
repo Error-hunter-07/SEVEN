@@ -85,8 +85,11 @@ def browse_page(url: str):
     def size():
         return len(json.dumps([url, data], ensure_ascii=False))
 
-    while data["links"] and size() > 1570:
+    # Preserve room for at least one complete link alongside the excerpt.
+    while len(data["links"]) > 1 and size() > 1570:
         data["links"].pop()
     while data["text"] and size() > 1570:
         data["text"] = data["text"][:-64]
+    if not data["text"] and not data["links"]:
+        return failure("NO_RESULTS", "No readable excerpt fit the response budget.")
     return _result(url, data)

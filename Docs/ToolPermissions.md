@@ -22,4 +22,4 @@ The Wikipedia switch applies to this process only and is separate from remembere
 
 The Permissions panel shows active groups, tool counts and a short scope description in both layouts. Turn off all groups removes optional schemas for this process. Wikipedia and existing grants have independent controls. Read, change and potential data loss prompts show the requested target. Only approve actions you recognize.
 
-**Block site** declines a page read and suppresses subsequent read_webpage requests to that exact hostname until you unblock it, reset grants or restart. This does not filter other providers, subdomains or links opened by hand. **Source** cards open the reported service or page in your browser. They indicate where data came from and do not validate a model claim.
+**Block site** declines a page read and suppresses subsequent `read_webpage` and `browse_page` requests to that exact hostname until you unblock it, reset grants or restart. This does not filter other providers, subdomains or links opened by hand. **Source** cards open the reported service or page in your browser. They indicate where data came from and do not validate a model claim.
