@@ -61,6 +61,7 @@ def run_agent_loop(
     task_tools: frozenset[str] | None = None,
     reselect=None,
     synthesize=None,
+    require_browser=False,
 ) -> AgentLoopResult:
     """Run a task until the model stops requesting tools or the cap is hit.
 
@@ -79,6 +80,7 @@ def run_agent_loop(
     executed_tool_names: list[str] = []
     # Count calls across batches so repeated requests cannot consume unbounded work.
     calls_seen = Counter()
+    browser_hint_sent = False
     last_lookup = None
     state = budget.get()
     iteration = 0
@@ -137,6 +139,15 @@ def run_agent_loop(
             if "<tool_call" in text or "<|tool_call" in text:
                 text = "The response was truncated. No further tool actions were executed."
         if not native_calls and not tag_calls:
+            # One bounded reminder after discovery. Never retry a declined browser call.
+            if (require_browser and not browser_hint_sent and iteration < max_iterations
+                    and "browse_page" not in executed_tool_names
+                    and response.get("finish_reason") != "length"
+                    and (not executed_tool_names or last_lookup is not None)):
+                browser_hint_sent = True
+                working_messages.append({"role": "user", "content":
+                    "Chromium was requested. Use browse_page with a verified URL if available."})
+                continue
             if synthesize is not None:
                 return synthesize(tool_iterations, executed_tool_names,
                                   "truncated" if response.get("finish_reason") == "length" else "")
@@ -257,7 +268,7 @@ def run_agent_loop(
         result_summaries = tuple(summaries)
         last_lookup = (
             signatures[0] if len(signatures) == 1 and completed.intersection(
-                {"get_weather", "web_search", "search_youtube", "get_news", "read_webpage"}
+                {"get_weather", "web_search", "search_youtube", "get_news", "read_webpage", "browse_page"}
             ) else None
         )
         # Only trusted operation names can unlock a related read. The

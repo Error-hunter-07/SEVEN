@@ -76,6 +76,19 @@ def browse_page(url: str):
         return failure("UNAVAILABLE", "Browser worker could not return a page.")
     if result.get("error") == "NOT_INSTALLED":
         return failure("NOT_INSTALLED", "Install requirements-browser.txt and run python -m playwright install --only-shell chromium.")
+    messages = {
+        "REDIRECT_BLOCKED": "The page redirected. Please provide the destination HTTPS URL.",
+        "HTTP_ERROR": "The site returned an unsuccessful HTTP status.",
+        "UNSUPPORTED_DOCUMENT": "Chromium reads HTML pages only. Downloads are blocked.",
+        "UNSUPPORTED_ENCODING": "The server returned an unsupported content encoding.",
+        "PAGE_TOO_LARGE": "The page exceeded the document size limit.",
+        "BLOCKED_HOST": "The address did not resolve to a public host.",
+        "DNS_ERROR": "The browser could not resolve the hostname.",
+        "TIMEOUT": "Browser navigation timed out.",
+    }
+    code = result.get("error")
+    if code in messages:
+        return failure(code, messages[code], retryable=code in {"TIMEOUT", "DNS_ERROR"})
     if "data" not in result:
         return failure("UNAVAILABLE", "Could not render this public HTTPS page. Redirects and downloads are blocked.")
     data = result["data"]

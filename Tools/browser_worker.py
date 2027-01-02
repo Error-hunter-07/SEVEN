@@ -17,12 +17,33 @@ def validate_url(url):
     return host
 
 
+class PageFailure(Exception):
+    """Only allow-listed diagnostics cross the worker boundary."""
+
+
+def failure_code(exc):
+    message = str(exc)
+    if message.startswith("Provider returned HTTP "):
+        return "REDIRECT_BLOCKED" if message.startswith("Provider returned HTTP 3") else "HTTP_ERROR"
+    if "Executable doesn't exist" in message:
+        return "NOT_INSTALLED"
+    if isinstance(exc, TimeoutError) or type(exc).__name__ in {"TimeoutError", "ReadTimeoutError", "ConnectTimeoutError"}:
+        return "TIMEOUT"
+    return {"Unsupported document": "UNSUPPORTED_DOCUMENT",
+            "Unsupported response encoding": "UNSUPPORTED_ENCODING",
+            "Response exceeds browser budget": "PAGE_TOO_LARGE",
+            "Public hosts only": "BLOCKED_HOST"}.get(message, "UNAVAILABLE")
+
+
 class PageBudget:
     """One DNS resolution, one document and a small same-origin resource budget."""
 
     def __init__(self, url):
         self.host = validate_url(url)
-        self.ip = public_http.resolve(self.host)
+        try:
+            self.ip = public_http.resolve(self.host)
+        except OSError as exc:
+            raise PageFailure("DNS_ERROR") from exc
         self.url = url
         self.remaining = 4_000_000
         self.requests = 0
@@ -100,20 +121,30 @@ def render(engine, url):
         page.set_default_timeout(8000)
         context.on("page", lambda popup: popup.close())
 
+        document_error = None
+
         def intercept(route):
+            nonlocal document_error
             request = route.request
             try:
                 if request.frame != page.main_frame:
                     raise ValueError("Unexpected frame")
                 body, headers = budget.read(request.url, request.method, request.resource_type)
-            except Exception:
+            except Exception as exc:
+                if request.resource_type == "document" and request.frame == page.main_frame:
+                    document_error = failure_code(exc)
                 budget.blocked += 1
                 route.abort()
                 return
             route.fulfill(status=200, headers=headers, body=body)
 
         context.route("**/*", intercept)
-        page.goto(url, wait_until="domcontentloaded")
+        try:
+            page.goto(url, wait_until="domcontentloaded")
+        except Exception as exc:
+            if document_error:
+                raise PageFailure(document_error) from exc
+            raise
         # Allow a short interval for asynchronous DOM updates. The parent
         # enforces the total deadline even for stalled DNS or hostile scripts.
         page.wait_for_timeout(900)
@@ -134,8 +165,10 @@ def main():
             result = {"data": render(engine, url)}
     except ImportError:
         result = {"error": "NOT_INSTALLED"}
+    except PageFailure as exc:
+        result = {"error": exc.args[0]}
     except Exception as exc:
-        result = {"error": "NOT_INSTALLED" if "Executable doesn't exist" in str(exc) else "UNAVAILABLE"}
+        result = {"error": failure_code(exc)}
     print(json.dumps(result))
 
 
