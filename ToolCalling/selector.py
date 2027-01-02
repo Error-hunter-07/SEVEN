@@ -43,6 +43,10 @@ def select(
     # the separate Browser switch and the executor prompts for the exact URL.
     if {"web_search", "read_webpage"}.intersection(completed):
         related.add("browse_page")
+    from .research import research_tools
+    scope = research_tools(query) if not explicit else None
+    if scope:
+        tools = [tool for tool in tools if tool.name in scope]
     query = " ".join(query.casefold().split())
     if len(query.split()) <= 6 and any(
         matches(query, w)
@@ -64,6 +68,8 @@ def select(
     ]:
         if re.search(pattern, query):
             intent.add(names)
+    if scope:
+        intent.update(scope)
     planning_tools = {"update_scratchpad_state", "get_scratchpad_state"}
     eligible = [t for t in tools if evaluate(t) != "deny"
                 and (explicit or t.capability != "memory.explicit")

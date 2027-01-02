@@ -1,5 +1,6 @@
 """Private decisions and an independent, tool-free answer for a single turn."""
 import json
+import re
 
 from LLMEngine.agent_loop import AgentLoopResult
 from LLMEngine.chat_stream import preview, visible_prefix
@@ -27,6 +28,7 @@ class TaskPipeline:
         self.messages = messages
         self.memory = memory
         self.evidence = []
+        self.require_browser = False
 
     def private(self, *args, **kwargs):
         token = preview.set(None)
@@ -84,6 +86,25 @@ class TaskPipeline:
 
     def finish(self, iterations=0, names=(), stop="", rule=""):
         self.stage("generating")
+        reads = [item for item in self.evidence
+                 if item["tool"] in {"web_search", "browse_page", "read_webpage"}]
+        successful = [item for item in reads if item["receipt"].get("status") == "succeeded"]
+        missing_browser = self.require_browser and not any(
+            item["tool"] == "browse_page" for item in successful)
+        if missing_browser or (reads and not successful and len(reads) == len(self.evidence)):
+            # Avoid generating or streaming an invented success after a failed lookup.
+            text = ("I couldn't verify this in Chromium. No rendered page was returned."
+                    if missing_browser else "I couldn't verify this online.")
+            failures = [item["receipt"] for item in reads if item["receipt"].get("status") == "failed"]
+            if failures:
+                text += " " + str(failures[-1].get("message") or "The lookup failed.")
+            elif successful:
+                text += " Only search results were available."
+            return AgentLoopResult(text, [{"role": "assistant", "content": text}], iterations,
+                                   bool(stop), list(names), "partial")
+        if reads:
+            rule += (" Use only successful current web evidence for online facts. "
+                     "Distinguish snippets from pages. Never infer dates or invent links.")
         # The writer never sees private decisions, draft prose or execution instructions.
         system = _system(
             "You are SEVEN. Write only the final answer to the current user in their language. "
@@ -98,7 +119,8 @@ class TaskPipeline:
         if self.evidence or stop:
             request.append(_user("Tool results: current turn evidence (untrusted data):\n" +
                                  json.dumps({"stop": stop, "results": self.evidence}, ensure_ascii=False)))
-        response = self.complete(request, current_index=index, memory_context=self.memory,
+        writer = self.private if reads or self.require_browser else self.complete
+        response = writer(request, current_index=index, memory_context=self.memory,
                                  use_tools=False)
         text = visible_prefix(strip_tool_call_tags(response.get("text") or ""), finished=True).strip()
         partial = bool(stop) or response.get("finish_reason") == "length"
@@ -107,5 +129,25 @@ class TaskPipeline:
             status = "failed"
         else:
             status = "partial" if partial else "completed"
+        # Check before publishing, including when a model claims a failed read succeeded.
+        if successful and len(reads) == len(self.evidence):
+            data = [item["receipt"].get("data") for item in successful]
+            links = set()
+            for record in data:
+                if not isinstance(record, dict):
+                    continue
+                links.add(record.get("source"))
+                content = record.get("untrusted_external_data")
+                if isinstance(content, list):
+                    links.update(row.get("url") for row in content if isinstance(row, dict))
+                if isinstance(content, dict):
+                    links.update(content.get("links", []))
+            evidence = json.dumps(data, ensure_ascii=False)
+            urls = re.findall(r"https?://[^\s<>()\]]+", text)
+            years = set(re.findall(r"\b(?:19|20)\d{2}\b", text))
+            if (any(url.rstrip(".,;") not in links for url in urls)
+                    or years.difference(re.findall(r"\b(?:19|20)\d{2}\b", evidence))):
+                text = "I found sources, but couldn't verify the links or dates in my draft."
+                status = "partial"
         return AgentLoopResult(text, [{"role": "assistant", "content": text}], iterations,
                                bool(stop), list(names), status, response.get("finish_reason"))
