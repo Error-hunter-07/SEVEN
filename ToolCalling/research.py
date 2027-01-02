@@ -4,6 +4,8 @@ import re
 
 def browser_requested(query):
     text = " ".join(query.casefold().split())
+    if re.search(r"\b(?:how (?:to|do i|can i)|explain how|learn to)\b", text):
+        return False
     if re.search(r"\b(?:never|without|don't|don’t|not|avoid|no)\b", text):
         return False
     return bool(re.search(
@@ -14,7 +16,7 @@ def browser_requested(query):
 def research_tools(query):
     text = query.casefold()
     # Leave mixed local workflows to ordinary discovery.
-    if re.search(r"\b(?:files?|desktop|folder|notes?|clipboard|save|download|remember|local)\b", text):
+    if re.search(r"\b(?:files?|desktop|folder|notes?|clipboard|save|download|remember|local|tasks?|reminders?|routines?|timers?)\b", text):
         return None
     if browser_requested(query):
         return {"browse_page"} if "https://" in text else {"web_search", "browse_page"}
