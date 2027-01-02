@@ -21,3 +21,9 @@ The [selector](../ToolCalling/selector.py) considers up to 20 ranked candidates,
 ## Verification
 
 Run `python -m pytest tests/agent/test_task_pipeline.py` for private-stage isolation, semantic retrieval, fallbacks, permissions, repeated reads and streaming checks. Use synthetic receipts to test routing independently from network availability. Evaluate representative English, Hindi and Hinglish requests when changing the encoder or ranking thresholds.
+
+## Explicit Chromium requests
+
+A direct request such as “use the browser to research GSoC” narrows pure research to web search and Chromium. A supplied HTTPS address skips discovery. Mixed local tasks keep ordinary tool selection. Enabled tools, approval gates, per-page consent and execution budgets still apply. A bounded reminder can correct premature completion before a browser attempt.
+
+A search receipt cannot confirm a rendered page. A missing Chromium success produces a partial answer. Web-only drafts are buffered until URLs and four-digit years are checked against successful receipts. This check cannot establish that a source supports every statement. Browser failures now distinguish DNS, redirects, document size, content type, encoding, HTTP failures and timeouts without returning raw worker exceptions.

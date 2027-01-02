@@ -64,14 +64,14 @@ log = get_logger(__name__)
 _REQUEST_TIMEOUT = 30
 
 _CHUNK_SUMMARY_SYSTEM = """You are a memory summarization assistant.
-Given a short slice of a conversation (a few turns), write a note of 4-8 sentences (at least 60 words) capturing what happened in THIS slice: what was discussed, decided, or done. This is an intermediate note, not a final summary — it will be compressed again later, so favor concrete, checkable facts over vague reflection.
+Given a short slice of a conversation (a few turns), write a note of several factual sentences capturing what happened in THIS slice: what was discussed, decided, or done. This is an intermediate note, not a final summary — it will be compressed again later, so favor concrete, checkable facts over vague reflection.
 
 You MUST:
 - Name every specific person, place, object, or named entity that appears in the turns below (do not write generic phrases like "the story continues" instead of the actual names).
 - Include any concrete decisions made, specific numbers, and options that were considered but rejected.
 - Cover the SLICE AS A WHOLE, in order — not just the most recent turn. If five turns are given, your note must reflect content from across all five, not only the last one.
 
-Do not invent anything that isn't in the conversation. Do not repeat the same sentence or phrase more than once. A short, vague, or generic note is a failed note — be specific.
+Do not infer a reason for a choice. Do not invent anything that isn't in the conversation. Do not repeat the same sentence or phrase more than once. A short, vague, or generic note is a failed note — be specific.
 Respond with ONLY the note text. No JSON, no markdown, no preamble."""
 
 # A retry system prompt used the ONE time the first attempt comes back
@@ -96,7 +96,7 @@ Given a sequence of notes describing what happened across a conversation session
 
 Rules:
 - title: max 8 words, no trailing punctuation.
-- summary: 10 - 12 complete sentences, written as a NARRATIVE of the session — what was discussed, what decisions were made and why, what alternatives were considered but not chosen, what got done, what broke. This is what makes the episode different from a plain fact — capture the REASONING and SEQUENCE, not just outcomes. Don't make it much short, keep the content as much as possible. Make sure there is no data loss from the content given to you.
+- summary: Preserve the sequence, names, decisions, numbers and unresolved requests. Use only facts explicitly stated in the notes. Quote the original wording where possible. Never supply motives, justifications, benefits, comparisons or future plans unless recorded explicitly. There is no length target. Do not pad with conclusions.
 - key_topics: 1-6 short lowercase topic strings.
 - Do not invent details that aren't implied by the input.
 
@@ -109,7 +109,7 @@ Given whatever partial record survived from a conversation session that ended ab
 
 Rules:
 - title: max 8 words, no trailing punctuation.
-- summary: 10 - 12 complete sentences describing what was happening based on the available record.
+- summary: preserve all concrete decisions and unresolved requests from the surviving record. Never speculate about missing details.
 - key_topics: 1-5 short lowercase topic strings.
 
 Respond ONLY with a valid JSON object. No explanation, no markdown fences."""
@@ -235,10 +235,12 @@ def _parse_json_object(text: str) -> dict | None:
 def _normalize_result(result: dict | None, fallback: dict) -> dict:
     if not result:
         return fallback
-    title = str(result.get("title") or fallback["title"]).strip()[:120]
-    summary = str(result.get("summary") or fallback["summary"]).strip()
-    if not summary:
-        summary = fallback["summary"]
+    title = str(result.get("title") or fallback.get("title", "")).strip()[:120]
+    # A valid JSON envelope does not imply a usable episode narrative.
+    summary = result.get("summary")
+    if not isinstance(summary, str) or _looks_too_thin(summary, [fallback.get("summary", "")]):
+        return fallback
+    summary = summary.strip()
     key_topics = result.get("key_topics")
     if not isinstance(key_topics, list):
         key_topics = fallback["key_topics"]
@@ -301,7 +303,8 @@ def _looks_too_thin(summary: str, source_lines: list[str]) -> bool:
     whether it's worth spending a retry, not whether the content is
     "good" in any deep sense.
     """
-    if not summary:
+    # Reject legacy transport markers even on a short conversation.
+    if not summary.strip() or re.search(r"(?i:unconfirmed actions:)|\b(?:NO_RESULTS|UNAVAILABLE|APPROVAL_TIMEOUT)\b", summary):
         return True
     source_words = sum(_word_count(l) for l in source_lines)
     # Only flag slices that actually had enough source material that a
@@ -323,25 +326,28 @@ def _extractive_fallback(turns: list[tuple[str, str]]) -> str:
     clearly inferior to the LLM path, which is why this only runs after
     two failed LLM attempts.
     """
-    import re
-    parts: list[str] = []
+    parts = []
+    # Reserve space for every turn, including the last decision or correction.
+    width = max(1, 1500 // (2 * len(turns)) - 13)
     for u, a in turns:
         for speaker, text in (("User", u), ("Assistant", a)):
-            if not text:
-                continue
-            first_sentence = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)[0]
-            if first_sentence:
-                parts.append(f"{speaker}: {first_sentence.strip()[:200]}")
+            if text:
+                sentence = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)[0]
+                if sentence:
+                    parts.append(f"{speaker}: {sentence[:width]}")
     return " ".join(parts)[:1500] or None
+
+
+def _clean_reply(reply):
+    # Previously queued chunks can still contain the old CLI warning prefix.
+    return re.sub(r"\AUnconfirmed actions:[^\n]*(?:\n|$)", "", reply or "").strip()
 
 
 def summarize_chunk(turns: list[tuple[str, str]]) -> str | None:
     """
     Rolling summary of a small slice of turns (typically 5). Returns a
     plain string, not a dict — this is an intermediate note, not a final
-    episode. Returns None if the LLM call fails; callers should skip
-    appending a chunk summary rather than storing a fabricated one
-    (the raw full_conversation backup still covers this slice either way).
+    episode. Falls back to source excerpts when inference is unavailable.
 
     Retries once with a more explicit prompt if the first attempt looks
     implausibly thin for how much source material it was given (see
@@ -352,6 +358,7 @@ def summarize_chunk(turns: list[tuple[str, str]]) -> str | None:
     """
     if not turns:
         return None
+    turns = [(u or "", _clean_reply(a)) for u, a in turns]
     lines = [f"User: {u}\nAssistant: {a}" for u, a in turns if u or a]
     if not lines:
         return None
@@ -373,40 +380,18 @@ def summarize_chunk(turns: list[tuple[str, str]]) -> str | None:
         notes = [summarize_chunk(batch) for batch in batches]
         return "\n".join(notes) if all(notes) else None
 
-    # max_tokens=1400: bumped up from 900 as extra headroom on top of the
-    # --jinja fix in Runtime/process_manager.py (which is what actually
-    # makes enable_thinking=False take effect). Belt-and-suspenders: if
-    # some hidden reasoning still leaks through for a given model/
-    # template, this leaves more room for real content after it, and
-    # _strip_hidden_reasoning() above removes any <think> block that
-    # does show up in the final text either way. Still comfortably
-    # inside the background model's 8192-token context for a 5-turn slice.
-    summary = _call_llm_text(_CHUNK_SUMMARY_SYSTEM, user_content, max_tokens=1400)
-    log.debug("summarize_chunk: first attempt (%d words): %r",
-              _word_count(summary or ""), (summary or "")[:300])
-
-    if _looks_too_thin(summary or "", lines):
-        log.warning(
-            "summarize_chunk: first attempt looks too thin (%d word(s) for "
-            "%d source line(s)) — retrying with a more explicit prompt.",
-            _word_count(summary or ""), len(lines),
-        )
-        retry = _call_llm_text(_CHUNK_SUMMARY_RETRY_SYSTEM, user_content, max_tokens=1400)
-        log.debug("summarize_chunk: retry attempt (%d words): %r",
-                  _word_count(retry or ""), (retry or "")[:300])
+    # Bound CPU generation. A transport timeout should not immediately repeat
+    # the same expensive call while shutdown is waiting for this worker.
+    summary = _call_llm_text(_CHUNK_SUMMARY_SYSTEM, user_content, max_tokens=400)
+    if summary and not _looks_too_thin(summary, lines):
+        return summary
+    if summary:
+        log.warning("Rejected thin chunk summary (%d words). Retrying once.", _word_count(summary))
+        retry = _call_llm_text(_CHUNK_SUMMARY_RETRY_SYSTEM, user_content, max_tokens=400)
         if retry and not _looks_too_thin(retry, lines):
-            summary = retry
-        elif retry:
-            # Retry didn't help — prefer the extractive fallback over
-            # either thin LLM attempt so at least real names/nouns from
-            # the conversation survive into the stored chunk summary.
-            log.warning(
-                "summarize_chunk: retry also looked thin — falling back "
-                "to an extractive note for this chunk."
-            )
-            summary = _extractive_fallback(turns) or summary or retry
-
-    return summary
+            return retry
+    log.warning("Using extractive coverage for %d turns.", len(lines))
+    return _extractive_fallback(turns)
 
 
 def summarize_session(goal, completed_subtasks, memory_updates, last_error, turn_count, chunk_summaries=None) -> dict:
@@ -495,5 +480,7 @@ def summarize_merge(episodes: list[dict]) -> dict | None:
     if not isinstance(indices, list) or any(type(i) is not int for i in indices):
         return None
     if sorted(indices) != list(range(1, len(lines) + 1)):
+        return None
+    if _looks_too_thin(str(result.get("summary") or ""), lines):
         return None
     return _normalize_result(result, {"key_topics": []})

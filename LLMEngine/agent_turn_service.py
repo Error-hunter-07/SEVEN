@@ -126,8 +126,9 @@ class AgentTurnService:
             if issues and not failures:
                 failures = list(dict.fromkeys(issues))
             status = "partial" if failures else loop.status
-            if failures and answer not in failures:
-                answer = "Unconfirmed actions: " + ", ".join(failures) + "\n" + answer
+            # Keep diagnostics in receipts and warnings, never prepend them to
+            # the reply consumed by history, speech and both memory workers.
+            issues.extend(name for name in failures if name not in issues)
             if loop.status == "failed":
                 turns.update_turn_status(tid, "partial" if actions else "failed")
                 return TurnResult(tid, self.session_id, "partial" if actions else "failed",
@@ -202,7 +203,9 @@ class AgentTurnService:
         if fixed_actions.repeat_news(query):
             answer = self.last_news or "There is no previous news result in this session."
             return AgentLoopResult(answer, [{"role": "assistant", "content": answer}])
-        fixed = fixed_actions.match(query)
+        from ToolCalling.research import browser_requested, research_tools
+        browser = browser_requested(query)
+        fixed = None if browser else fixed_actions.match(query)
         if fixed and evaluate(registry.get_tool(fixed.name)) == "deny":
             return AgentLoopResult(fixed.disabled, [{"role": "assistant", "content": fixed.disabled}])
 
@@ -237,6 +240,8 @@ class AgentTurnService:
         from ToolCalling.discovery import Discovery
 
         pipeline = TaskPipeline(self.complete, stage, request_messages, dynamic_context)
+
+        pipeline.require_browser = browser
 
         def complete(messages, **kwargs):
             return pipeline.private(messages, memory_context=dynamic_context,
@@ -280,7 +285,10 @@ class AgentTurnService:
             return final
 
         # A blank capability decision must not hide an explicit deterministic match.
-        if capabilities == [] and not explicit:
+        if browser and "browse_page" not in selected:
+            message = "Chromium browsing is unavailable. Check the Browser permission in Settings."
+            return AgentLoopResult(message, [{"role": "assistant", "content": message}], status="partial")
+        if capabilities == [] and not explicit and not research_tools(query):
             direct = select(query, registry.list_tools(), previous=previous)
             selected = selected.intersection(direct)
         if not selected:
@@ -294,6 +302,10 @@ class AgentTurnService:
             "unrequested actions. When finished or no tool fits, reply DONE. A separate "
             "step will write the answer. Never simulate tools or provide reasoning."
         )}, *request_messages[1:]]
+        if browser:
+            request_messages[0]["content"] += (
+                " The user requested Chromium. Use browse_page on the supplied HTTPS URL "
+                "or use web_search to find one first. Never invent a URL. Stop on denial.")
         loop_result = run_agent_loop(
             initial_messages=request_messages, complete=complete,
             explicit_memory=explicit,
@@ -301,6 +313,7 @@ class AgentTurnService:
             reselect=route,
             execute_tools=pipeline.record(execute_tools),
             synthesize=pipeline.finish,
+            require_browser=browser,
             on_progress=_record_progress, max_iterations=MAX_TOOL_ITERATIONS_PER_TASK,
         )
         return loop_result

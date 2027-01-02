@@ -188,3 +188,25 @@ def test_response_limits_and_redirects(monkeypatch):
             public_http.get(URL, "example.org", "1.1.1.1", limit=8, strict=True)
         assert pool.urlopen.call_args.kwargs["redirect"] is False
     assert response.close.call_count == 2
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_turn_requires_confirmed_browser_read(gate, approved):
+    from LLMEngine.agent_turn_service import AgentTurnService
+
+    ask, run = gate
+    ask.return_value = approved
+    request = {"id": "page", "type": "function", "function": {
+        "name": "browse_page", "arguments": json.dumps({"url": URL})}}
+    model = Mock(side_effect=[
+        {"text": '{"goal":"Read the page"}'}, {"text": '{"capabilities":[]}'},
+        {"text": "DONE"}, {"native_calls": [request], "text": ""},
+        {"text": "DONE"}, {"text": "Rendered"},
+    ])
+    service = AgentTurnService(uuid4().hex, complete=model)
+    result = service.ask_result("Use the browser to read " + URL)
+    ask.assert_called_once()
+    assert run.call_count == int(approved)
+    assert result.status == ("completed" if approved else "partial")
+    assert "Unconfirmed actions:" not in service.context.messages[-1]["content"]
+    assert ("Rendered" in result.text) == approved

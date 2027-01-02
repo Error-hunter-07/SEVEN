@@ -420,7 +420,15 @@ def queue_reflection_job(session_id, chunk_summaries, goal=None, last_error=None
     if not session_id:
         return
     from LLMEngine.workers import durable_jobs_worker as durable_jobs
-    # Persist before returning so a stopped process can resume this reflection.
+    # A final chunk and shutdown can observe exactly the same evidence.
+    # Exclude the trigger so the durable queue coalesces those submissions.
+    import hashlib
+    import json
+    chunk_summaries = list(chunk_summaries)
+    if job_id is None:
+        evidence = json.dumps([session_id, turn_count, chunk_summaries, goal, last_error],
+                              sort_keys=True).encode()
+        job_id = "reflection-" + hashlib.sha256(evidence).hexdigest()
     durable_jobs.enqueue("reflection", dict(session_id=session_id,
         chunk_summaries=list(chunk_summaries), goal=goal, last_error=last_error,
         turn_count=turn_count, trigger=trigger), job_id=job_id)

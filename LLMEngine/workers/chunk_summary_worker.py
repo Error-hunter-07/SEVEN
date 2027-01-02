@@ -30,7 +30,7 @@ def _process(payload, job_id):
         reflection_worker.queue_reflection_job(
             payload["session_id"], get_chunk_summaries(payload["session_id"]),
             goal=payload["goal"], last_error=payload["last_error"],
-            turn_count=payload["turn_count"], job_id="reflection-" + job_id)
+            turn_count=payload["turn_count"])
 
 
 def start():
