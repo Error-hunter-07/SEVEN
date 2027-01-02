@@ -126,8 +126,9 @@ class AgentTurnService:
             if issues and not failures:
                 failures = list(dict.fromkeys(issues))
             status = "partial" if failures else loop.status
-            if failures and answer not in failures:
-                answer = "Unconfirmed actions: " + ", ".join(failures) + "\n" + answer
+            # Keep diagnostics in receipts and warnings, never prepend them to
+            # the reply consumed by history, speech and both memory workers.
+            issues.extend(name for name in failures if name not in issues)
             if loop.status == "failed":
                 turns.update_turn_status(tid, "partial" if actions else "failed")
                 return TurnResult(tid, self.session_id, "partial" if actions else "failed",

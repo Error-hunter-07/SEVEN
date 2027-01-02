@@ -92,8 +92,3 @@ def _flush_session(service):
         on_session_end(service.session_id)
     except Exception:
         log.exception("on_session_end failed during shutdown (non-fatal).")
-    try:
-        if not reflection_worker.flush_and_wait(timeout=60):
-            log.warning("Reflection work remains at shutdown.")
-    except Exception:
-        log.exception("Failed to flush reflection worker during shutdown.")

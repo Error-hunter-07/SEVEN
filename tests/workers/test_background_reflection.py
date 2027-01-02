@@ -8,7 +8,7 @@ def test_completed_chunk_schedules_reflection(monkeypatch):
     sessions.start_session(sid)
     events = []
     monkeypatch.setattr(worker.summarizer, "summarize_chunk", lambda turns: "summary")
-    monkeypatch.setattr(worker.reflection_worker, "queue_reflection_job",
+    monkeypatch.setattr(worker.durable_jobs, "enqueue",
                         lambda *args, **kwargs: events.append((args, kwargs)))
     payload = dict(session_id=sid, turns=[("q", "a")], reflect=True,
                    goal=None, last_error=None, turn_count=5)
