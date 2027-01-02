@@ -110,10 +110,8 @@ def on_session_end(session_id: str) -> None:
             ]
             reflection_worker.queue_reflection_job(
                 session_id, reflection_context, goal=goal, last_error=last_error,
-                turn_count=turn_count, trigger="session_end", job_id="reflection-end-" + session_id,
+                turn_count=turn_count, trigger="session_end",
             )
-            if not reflection_worker.flush_and_wait(timeout=60):
-                log.warning("Reflection drain timed out for session %s.", session_id)
 
         # BUG FIX: summarize_session()'s fallback path always appended
         # "Turn count: N" unconditionally, so its "no notable activity"
@@ -164,6 +162,8 @@ def on_session_end(session_id: str) -> None:
     #    the episode already exists if we need to reference the session arc.
     #    Fully non-fatal — wrapped internally with its own try/except.
     try:
+        if turn_count >= 2 and not reflection_worker.flush_and_wait(timeout=60):
+            log.warning("Reflection drain timed out for session %s.", session_id)
         consolidate_reflections(session_id)
     except Exception:
         log.exception(

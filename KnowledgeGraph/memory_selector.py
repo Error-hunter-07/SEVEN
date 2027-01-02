@@ -123,7 +123,7 @@ def _fetch_episode_text(episode_id: str) -> str:
         return episode["text"] if episode else ""
     except Exception:
         log.exception("Could not load queued episode %s", episode_id)
-        return ""
+        raise
 
 
 def _fetch_semantic_texts(semantic_memory_ids: list[str]) -> list[str]:
@@ -133,14 +133,14 @@ def _fetch_semantic_texts(semantic_memory_ids: list[str]) -> list[str]:
     Returns a list of text strings, one per successfully fetched memory.
     Silently skips ids that no longer exist in ChromaDB (memories that
     were pruned or decayed since session end).
-    Returns [] if semantic_memory is unavailable or ids is empty.
+    Storage errors defer this queue entry. Empty ID lists require no lookup.
     """
     if not semantic_memory_ids:
         return []
 
     sem_mem = _get_semantic_memory()
     if sem_mem is None:
-        return []
+        raise RuntimeError("Semantic memory unavailable")
 
     try:
         rows = sem_mem.get_by_ids(semantic_memory_ids)
@@ -149,7 +149,7 @@ def _fetch_semantic_texts(semantic_memory_ids: list[str]) -> list[str]:
                 if isinstance(row, dict) and row.get("id") and row.get("text", "").strip()]
     except Exception as e:
         log.error("_fetch_semantic_texts error: %s", e, exc_info=True)
-        return []
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +178,7 @@ def _hydrate(queue_row: dict) -> Optional[SessionBundle]:
     semantic_memory_ids = queue_row.get("semantic_memory_ids") or []
     conversation_text   = queue_row.get("conversation_text", "")
 
-    # Fetch texts from ChromaDB — both are best-effort and non-fatal
+    # Fetch texts from ChromaDB — missing records are valid, read failures are retried
     episode_text    = _fetch_episode_text(episodic_memory_id)
     evidence = _fetch_semantic_texts(semantic_memory_ids)
     semantic_memory_ids = [mid for mid, _ in evidence]
@@ -238,7 +238,11 @@ def get_next_batch(batch_size: int = BATCH_SIZE) -> list[SessionBundle]:
 
     bundles = []
     for row in pending_rows:
-        bundle = _hydrate(row)
+        try:
+            bundle = _hydrate(row)
+        except Exception:
+            log.exception("Deferring graph work after evidence read failure")
+            continue
         if bundle is not None:
             bundles.append(bundle)
 

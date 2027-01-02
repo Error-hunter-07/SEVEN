@@ -65,3 +65,11 @@ A query is embedded and searched in Chroma. Current recall filters superseded an
 - [Session lifecycle and recovery](SessionFlow.md)
 - [Tool execution](ToolArchitecture.md)
 - [All architecture diagrams](README.md)
+
+## Background summary quality and recovery
+
+For CPU inference set `BACKGROUND_LLM_MODEL_PATH` to the downloaded Qwen3.5-2B-Q4_K_M.gguf file and `BACKGROUND_LLM_MODEL` to its filename. Use a Qwen3.5-compatible llama.cpp server with reasoning off. Restart SEVEN to apply. This server also handles extraction and reflection. Blank settings preserve the main-model fallback. Weights and personal configuration stay local.
+
+Turn warnings remain in structured receipts. The chunk worker strips old warning headers from assistant replies, retries thin output once and uses bounded excerpts from every turn if generation fails. Session summaries preserve the source narrative on validation failure. A length check cannot establish factual accuracy.
+
+Periodic and shutdown reflections share a durable ID for identical evidence. The episode is committed before waiting for reflection completion. Existing jobs retain their original IDs. Graph processing defers a queue row if evidence loading raises, while pruned records may still be absent.
